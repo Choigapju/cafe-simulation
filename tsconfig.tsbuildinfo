@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/cafeart.tsx","./src/components/dayplayscreen.tsx","./src/components/endofdayscreen.tsx","./src/components/titleandendingscreens.tsx","./src/game/constants.ts","./src/game/customers.ts","./src/game/economy.test.ts","./src/game/economy.ts","./src/game/sound.ts","./src/game/types.ts"],"version":"5.7.3"}

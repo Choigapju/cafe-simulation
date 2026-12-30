@@ -1,0 +1,17 @@
+{
+  "name": "빚갚는 베이커리 카페",
+  "short_name": "빚갚는 카페",
+  "description": "대출을 받아 창업한 베이커리 카페를 운영해 모든 빚을 갚아나가는 시뮬레이션 게임",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6efe6",
+  "theme_color": "#3b2618",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
