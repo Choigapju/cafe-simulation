@@ -1022,7 +1022,10 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
           <button
             type="button"
             className={`world-callout oven-callout ${burntOvenSlot ? 'burnt' : 'ready'}`}
-            onClick={() => handleOvenSlotTap((readyOvenSlot ?? burntOvenSlot)!.id)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              handleOvenSlotTap((readyOvenSlot ?? burntOvenSlot)!.id);
+            }}
           >
             <div className="world-speech-bubble small">
               <BreadSvg
@@ -1051,7 +1054,16 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               type="button"
               className={`seat-customer ${readyToServe ? 'match-ready' : ''} ${patienceClass}`}
               style={{ left: pos.left, top: pos.top }}
-              onClick={() => handleServeCustomer(customer)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                handleServeCustomer(customer);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleServeCustomer(customer);
+                }
+              }}
             >
               <div className={`order-speech-bubble ${readyToServe ? 'ready' : ''}`}>
                 <div className="speech-items">

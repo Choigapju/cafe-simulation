@@ -288,6 +288,11 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  pointer-events: none;
+}
+
+.side-badges button.float-badge-btn {
+  pointer-events: auto;
 }
 
 .side-badges.left {
@@ -408,8 +413,22 @@ button:disabled {
 
 .world-callout {
   position: absolute;
-  pointer-events: auto;
+  pointer-events: none;
   transform: translate(-50%, -50%);
+}
+
+.world-callout.oven-callout {
+  pointer-events: auto;
+  padding: 10px;
+  touch-action: manipulation;
+}
+
+.world-callout.oven-callout:active:not(:disabled) {
+  transform: translate(-50%, -50%) scale(0.94);
+}
+
+.world-callout.oven-callout * {
+  pointer-events: none;
 }
 
 .espresso-callout {
@@ -421,13 +440,13 @@ button:disabled {
   left: 77%;
   top: 25%;
   background: transparent;
-  padding: 0;
 }
 
 /* Live Hired Staff Badges on Isometric Diorama */
 .staff-world-badge {
   position: absolute;
   transform: translate(-50%, -50%);
+  pointer-events: none;
   background: rgba(45, 25, 13, 0.88);
   color: #fffaf0;
   border: 2px solid #fde68a;
@@ -534,17 +553,31 @@ button:disabled {
   transform: translate(-50%, -50%);
   pointer-events: auto;
   background: transparent;
-  padding: 0;
+  padding: 12px 10px;
+  min-width: 96px;
+  min-height: 118px;
+  border-radius: 22px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  z-index: 12;
+  z-index: 16;
+  touch-action: manipulation;
+  -webkit-user-select: none;
   animation: popIn 0.25s ease;
 }
 
+.seat-customer * {
+  pointer-events: none;
+}
+
+.seat-customer:active:not(:disabled) {
+  transform: translate(-50%, -50%) scale(0.94);
+}
+
 .seat-customer.match-ready {
-  z-index: 18;
+  z-index: 22;
 }
 
 .order-speech-bubble {
