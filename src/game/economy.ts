@@ -1,8 +1,13 @@
 import {
+  BASE_MAX_CUSTOMERS,
   COFFEE_LIST,
   DIFFICULTIES,
   INGREDIENTS,
   INITIAL_INVENTORY,
+  INITIAL_STAFF,
+  MAX_CUSTOMERS_WITH_PROMOTER,
+  STAFF_DEFS,
+  STAFF_LIST,
   UPGRADE_DEFS,
 } from './constants';
 import {
@@ -13,8 +18,18 @@ import {
   GameState,
   IngredientId,
   Inventory,
+  StaffRoleId,
+  StaffState,
   UpgradesState,
 } from './types';
+
+export function cloneInitialStaff(): StaffState {
+  return {
+    baker: { ...INITIAL_STAFF.baker },
+    barista: { ...INITIAL_STAFF.barista },
+    promoter: { ...INITIAL_STAFF.promoter },
+  };
+}
 
 export function createNewGame(difficulty: DifficultyId): GameState {
   const cfg = DIFFICULTIES[difficulty];
@@ -33,6 +48,7 @@ export function createNewGame(difficulty: DifficultyId): GameState {
       ovenLevel: 1,
       interiorLevel: 1,
     },
+    staff: cloneInitialStaff(),
     lastDaySummary: null,
     bankruptcyReason: null,
     stats: {
@@ -46,6 +62,54 @@ export function createNewGame(difficulty: DifficultyId): GameState {
       peakDebt: cfg.initialDebt,
     },
   };
+}
+
+/**
+ * Migrate any older localStorage save seamlessly so `staff` is always populated.
+ */
+export function normalizeGameState(raw: GameState): GameState {
+  return {
+    ...raw,
+    staff: {
+      baker: raw.staff?.baker ?? { level: 0, active: true },
+      barista: raw.staff?.barista ?? { level: 0, active: true },
+      promoter: raw.staff?.promoter ?? { level: 0, active: true },
+    },
+  };
+}
+
+export function calculateDailyStaffWages(staff: StaffState): number {
+  return STAFF_LIST.reduce((sum, def) => {
+    const member = staff[def.id];
+    if (!member || member.level <= 0 || !member.active) return sum;
+    return sum + def.dailyWages[member.level - 1];
+  }, 0);
+}
+
+export function getActiveStaffCount(staff: StaffState): number {
+  return STAFF_LIST.filter((d) => staff[d.id]?.level > 0 && staff[d.id]?.active).length;
+}
+
+export function getCustomerTrafficMultiplier(staff: StaffState): number {
+  let bonus = 0;
+  for (const def of STAFF_LIST) {
+    const member = staff[def.id];
+    if (member && member.level > 0 && member.active) {
+      bonus += def.trafficBonus[member.level - 1];
+    }
+  }
+  return 1 + bonus;
+}
+
+export function getMaxCustomers(staff: StaffState): number {
+  return staff.promoter.level > 0 && staff.promoter.active
+    ? MAX_CUSTOMERS_WITH_PROMOTER
+    : BASE_MAX_CUSTOMERS;
+}
+
+export function getPromoterTipBonus(staff: StaffState): number {
+  if (!staff.promoter.active || staff.promoter.level <= 0) return 0;
+  return staff.promoter.level >= 2 ? 800 : 400;
 }
 
 /**
@@ -107,6 +171,7 @@ export function settleDayEnd(
     bakeryRevenue: number;
     tips: number;
     servedCount: number;
+    autoServedCount?: number;
     missedCount: number;
     bakedCount: number;
     burntCount: number;
@@ -116,6 +181,7 @@ export function settleDayEnd(
   endInventory: Inventory,
 ): GameState {
   const interestDue = calculateDailyInterest(state.debt, state.dailyInterestRate);
+  const wagesDue = calculateDailyStaffWages(state.staff);
   const canPayInterest = endCash >= interestDue;
 
   const summary: DaySummary = {
@@ -124,11 +190,13 @@ export function settleDayEnd(
     bakeryRevenue: dayStats.bakeryRevenue,
     tips: dayStats.tips,
     servedCount: dayStats.servedCount,
+    autoServedCount: dayStats.autoServedCount ?? 0,
     missedCount: dayStats.missedCount,
     burntCount: dayStats.burntCount,
     maxCombo: dayStats.maxCombo,
     interestDue,
     interestPaid: canPayInterest,
+    wagesPaid: canPayInterest ? wagesDue : 0,
   };
 
   const nextStats = {
@@ -156,12 +224,39 @@ export function settleDayEnd(
     };
   }
 
+  // Pay interest first, then pay staff wages (if cash short for wages, shortfall adds to debt)
+  let nextCash = endCash - interestDue;
+  let nextDebt = state.debt;
+  if (nextCash >= wagesDue) {
+    nextCash -= wagesDue;
+  } else {
+    const wageShortfall = wagesDue - nextCash;
+    nextCash = 0;
+    nextDebt += wageShortfall;
+  }
+
+  const peakDebt = Math.max(nextStats.peakDebt, nextDebt);
+
+  if (nextDebt > state.debtLimit) {
+    return {
+      ...state,
+      cash: nextCash,
+      debt: nextDebt,
+      inventory: endInventory,
+      lastDaySummary: summary,
+      stats: { ...nextStats, peakDebt },
+      phase: 'bankrupt',
+      bankruptcyReason: 'debt_limit_exceeded',
+    };
+  }
+
   return {
     ...state,
-    cash: endCash - interestDue,
+    cash: nextCash,
+    debt: nextDebt,
     inventory: endInventory,
     lastDaySummary: summary,
-    stats: nextStats,
+    stats: { ...nextStats, peakDebt },
     phase: 'day_settlement',
   };
 }
@@ -263,6 +358,55 @@ export function purchaseUpgrade(
     upgrades: {
       ...state.upgrades,
       [upgradeKey]: currentLevel + 1,
+    },
+  };
+}
+
+/**
+ * Hire or upgrade a part-time staff member (cash only).
+ */
+export function hireOrUpgradeStaff(
+  state: GameState,
+  roleId: StaffRoleId,
+): GameState {
+  const def = STAFF_DEFS[roleId];
+  const current = state.staff[roleId];
+  if (current.level >= 2) return state;
+
+  const cost = current.level === 0 ? def.hireCost : def.upgradeCost;
+  if (state.cash < cost) return state;
+
+  return {
+    ...state,
+    cash: state.cash - cost,
+    staff: {
+      ...state.staff,
+      [roleId]: {
+        level: current.level + 1,
+        active: true,
+      },
+    },
+  };
+}
+
+/**
+ * Toggle whether a hired staff member works tomorrow (day off saves daily wage).
+ */
+export function toggleStaffShift(
+  state: GameState,
+  roleId: StaffRoleId,
+): GameState {
+  const current = state.staff[roleId];
+  if (current.level <= 0) return state;
+
+  return {
+    ...state,
+    staff: {
+      ...state.staff,
+      [roleId]: {
+        ...current,
+        active: !current.active,
+      },
     },
   };
 }

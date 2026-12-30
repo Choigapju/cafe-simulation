@@ -8,49 +8,105 @@ import {
   IngredientDef,
   IngredientId,
   Inventory,
+  StaffDef,
+  StaffRoleId,
+  StaffState,
 } from './types';
 
 export const DIFFICULTIES: Record<DifficultyId, DifficultyConfig> = {
   speed: {
     id: 'speed',
     name: '스피드 체험',
-    subtitle: '대출 100만원 · 빠른 완납 체험 (약 4~6일)',
+    subtitle: '대출 100만원 · 쾌적한 완납 체험 (약 4~6일)',
     initialDebt: 1_000_000,
-    debtLimit: 1_500_000,
-    dailyInterestRate: 0.025,
-    initialCash: 160_000,
+    debtLimit: 1_600_000,
+    dailyInterestRate: 0.018,
+    initialCash: 200_000,
     dayDurationSec: 75,
   },
   standard: {
     id: 'standard',
     name: '표준 창업',
-    subtitle: '대출 300만원 · 밸런스 경영 (약 10~14일)',
+    subtitle: '대출 300만원 · 알바 고용으로 성장하는 밸런스 경영',
     initialDebt: 3_000_000,
-    debtLimit: 4_200_000,
-    dailyInterestRate: 0.025,
-    initialCash: 220_000,
-    dayDurationSec: 85,
+    debtLimit: 4_500_000,
+    dailyInterestRate: 0.018,
+    initialCash: 260_000,
+    dayDurationSec: 90,
   },
   hardcore: {
     id: 'hardcore',
     name: '고금리 영끌',
-    subtitle: '대출 500만원 · 연일 숨막히는 이자 3.5%',
+    subtitle: '대출 500만원 · 2.8% 고금리 압박 챌린지',
     initialDebt: 5_000_000,
-    debtLimit: 6_500_000,
-    dailyInterestRate: 0.035,
-    initialCash: 280_000,
-    dayDurationSec: 90,
+    debtLimit: 7_000_000,
+    dailyInterestRate: 0.028,
+    initialCash: 350_000,
+    dayDurationSec: 95,
   },
 };
 
 export const INITIAL_INVENTORY: Inventory = {
-  beans: 14,
-  milk: 10,
-  syrup: 8,
-  flour: 10,
-  butter: 8,
-  choco: 6,
+  beans: 18,
+  milk: 12,
+  syrup: 10,
+  flour: 14,
+  butter: 10,
+  choco: 8,
 };
+
+export const INITIAL_STAFF: StaffState = {
+  baker: { level: 0, active: true },
+  barista: { level: 0, active: true },
+  promoter: { level: 0, active: true },
+};
+
+export const STAFF_DEFS: Record<StaffRoleId, StaffDef> = {
+  baker: {
+    id: 'baker',
+    name: '민지',
+    roleTitle: '제빵 알바',
+    emoji: '👩‍🍳',
+    hireCost: 140_000,
+    upgradeCost: 240_000,
+    dailyWages: [18_000, 28_000],
+    trafficBonus: [0.22, 0.38],
+    descriptions: [
+      '자동 반죽 투입 + 오븐 완성 시 즉시 진열 (빵 타기 방지!) · 손님 유입 +22%',
+      '초고속 자동 제빵 + 오븐 효율 상승 · 손님 유입 +38%',
+    ],
+  },
+  barista: {
+    id: 'barista',
+    name: '현우',
+    roleTitle: '바리스타 알바',
+    emoji: '👨‍🍳',
+    hireCost: 160_000,
+    upgradeCost: 280_000,
+    dailyWages: [22_000, 34_000],
+    trafficBonus: [0.25, 0.42],
+    descriptions: [
+      '5.5초마다 손님 주문 커피(진열 빵 포함 세트) 자동 제조·서빙 · 유입 +25%',
+      '3.5초마다 자동 서빙 + 50% 확률 골든 크레마 팁! · 유입 +42%',
+    ],
+  },
+  promoter: {
+    id: 'promoter',
+    name: '소라',
+    roleTitle: '홀 매니저 & 홍보',
+    emoji: '🛎️',
+    hireCost: 150_000,
+    upgradeCost: 260_000,
+    dailyWages: [20_000, 30_000],
+    trafficBonus: [0.35, 0.55],
+    descriptions: [
+      '최대 동시 손님 4명 확장 · 빵 주문 자동 서빙 + 팁 +₩400 · 유입 +35%',
+      '손님 4명 + 초고속 자동 서빙 + 팁 +₩800 + 인내심 보너스 · 유입 +55%',
+    ],
+  },
+};
+
+export const STAFF_LIST: StaffDef[] = Object.values(STAFF_DEFS);
 
 export const INGREDIENTS: Record<IngredientId, IngredientDef> = {
   beans: {
@@ -120,7 +176,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: true,
     needsMilk: false,
     needsSyrup: false,
-    price: 4_500,
+    price: 4_800,
     ingredients: { beans: 1 },
   },
   ice_americano: {
@@ -131,7 +187,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: true,
     needsMilk: false,
     needsSyrup: false,
-    price: 4_800,
+    price: 5_200,
     ingredients: { beans: 1 },
   },
   caffe_latte: {
@@ -142,7 +198,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: false,
     needsMilk: true,
     needsSyrup: false,
-    price: 5_500,
+    price: 5_800,
     ingredients: { beans: 1, milk: 1 },
   },
   ice_latte: {
@@ -153,7 +209,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: false,
     needsMilk: true,
     needsSyrup: false,
-    price: 5_800,
+    price: 6_200,
     ingredients: { beans: 1, milk: 1 },
   },
   vanilla_latte: {
@@ -164,7 +220,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: false,
     needsMilk: true,
     needsSyrup: true,
-    price: 6_200,
+    price: 6_500,
     ingredients: { beans: 1, milk: 1, syrup: 1 },
   },
   ice_vanilla_latte: {
@@ -175,7 +231,7 @@ export const COFFEE_RECIPES: Record<CoffeeId, CoffeeRecipe> = {
     needsWater: false,
     needsMilk: true,
     needsSyrup: true,
-    price: 6_500,
+    price: 6_800,
     ingredients: { beans: 1, milk: 1, syrup: 1 },
   },
 };
@@ -187,9 +243,9 @@ export const BREAD_RECIPES: Record<BreadId, BreadRecipe> = {
     id: 'croissant',
     name: '버터 크루아상',
     shortName: '크루아상',
-    price: 4_500,
-    bakeSeconds: 6.0,
-    burnGraceSeconds: 9.0,
+    price: 4_800,
+    bakeSeconds: 5.5,
+    burnGraceSeconds: 9.5,
     ingredients: { flour: 1, butter: 1 },
     color: '#d98c3f',
   },
@@ -197,9 +253,9 @@ export const BREAD_RECIPES: Record<BreadId, BreadRecipe> = {
     id: 'salt_bread',
     name: '소금빵',
     shortName: '소금빵',
-    price: 4_000,
-    bakeSeconds: 5.0,
-    burnGraceSeconds: 9.5,
+    price: 4_500,
+    bakeSeconds: 4.6,
+    burnGraceSeconds: 10.0,
     ingredients: { flour: 1, butter: 1 },
     color: '#e0a458',
   },
@@ -207,9 +263,9 @@ export const BREAD_RECIPES: Record<BreadId, BreadRecipe> = {
     id: 'choco_muffin',
     name: '초코 머핀',
     shortName: '초코머핀',
-    price: 5_000,
-    bakeSeconds: 7.0,
-    burnGraceSeconds: 8.5,
+    price: 5_400,
+    bakeSeconds: 6.4,
+    burnGraceSeconds: 9.0,
     ingredients: { flour: 1, choco: 1 },
     color: '#6b4226',
   },
@@ -266,5 +322,6 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
 ];
 
 export const MAX_DISPLAY_BREADS = 6;
-export const MAX_CUSTOMERS = 3;
+export const BASE_MAX_CUSTOMERS = 3;
+export const MAX_CUSTOMERS_WITH_PROMOTER = 4;
 export const SAVE_STORAGE_KEY = 'debt_free_bakery_cafe_v1';

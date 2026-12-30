@@ -2,13 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { SAVE_STORAGE_KEY } from './game/constants';
 import {
   createNewGame,
+  hireOrUpgradeStaff,
+  normalizeGameState,
   purchaseSupplies,
   purchaseUpgrade,
   repayDebt,
   settleDayEnd,
+  toggleStaffShift,
 } from './game/economy';
 import { sound } from './game/sound';
-import { DifficultyId, GameState, IngredientId, Inventory, UpgradesState } from './game/types';
+import {
+  DifficultyId,
+  GameState,
+  IngredientId,
+  Inventory,
+  StaffRoleId,
+  UpgradesState,
+} from './game/types';
 import { DayPlayScreen } from './components/DayPlayScreen';
 import { DaySettlementScreen, EndOfDayMarketScreen } from './components/EndOfDayScreen';
 import { BankruptScreen, TitleScreen, VictoryScreen } from './components/TitleAndEndingScreens';
@@ -17,7 +27,7 @@ function loadSavedGame(): GameState | null {
   try {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as GameState;
+    return normalizeGameState(JSON.parse(raw) as GameState);
   } catch {
     return null;
   }
@@ -28,7 +38,6 @@ export const App: React.FC = () => {
   const [game, setGame] = useState<GameState | null>(null);
   const [muted, setMuted] = useState(false);
 
-  // Persist active game progress automatically
   useEffect(() => {
     if (!game) return;
     try {
@@ -48,13 +57,12 @@ export const App: React.FC = () => {
   };
 
   const handleStartNew = (difficulty: DifficultyId) => {
-    const fresh = createNewGame(difficulty);
-    setGame(fresh);
+    setGame(createNewGame(difficulty));
   };
 
   const handleContinue = () => {
     if (savedGame) {
-      setGame(savedGame);
+      setGame(normalizeGameState(savedGame));
     }
   };
 
@@ -64,6 +72,7 @@ export const App: React.FC = () => {
       bakeryRevenue: number;
       tips: number;
       servedCount: number;
+      autoServedCount: number;
       missedCount: number;
       bakedCount: number;
       burntCount: number;
@@ -112,6 +121,14 @@ export const App: React.FC = () => {
 
   const handleBuyUpgrade = (key: keyof UpgradesState) => {
     setGame((prev) => (prev ? purchaseUpgrade(prev, key) : prev));
+  };
+
+  const handleHireOrUpgradeStaff = (roleId: StaffRoleId) => {
+    setGame((prev) => (prev ? hireOrUpgradeStaff(prev, roleId) : prev));
+  };
+
+  const handleToggleStaffShift = (roleId: StaffRoleId) => {
+    setGame((prev) => (prev ? toggleStaffShift(prev, roleId) : prev));
   };
 
   const handleStartNextDay = () => {
@@ -164,6 +181,8 @@ export const App: React.FC = () => {
           onBuySupplies={handleBuySupplies}
           onRepayDebt={handleRepayDebt}
           onBuyUpgrade={handleBuyUpgrade}
+          onHireOrUpgradeStaff={handleHireOrUpgradeStaff}
+          onToggleStaffShift={handleToggleStaffShift}
           onStartNextDay={handleStartNextDay}
         />
       )}

@@ -350,6 +350,10 @@ button:disabled {
   animation: pulseBtn 0.65s infinite;
 }
 
+.float-badge-icon.purple {
+  background: linear-gradient(180deg, #a78bfa 0%, #6d28d9 100%);
+}
+
 .badge-pip {
   position: absolute;
   top: -5px;
@@ -418,6 +422,56 @@ button:disabled {
   top: 25%;
   background: transparent;
   padding: 0;
+}
+
+/* Live Hired Staff Badges on Isometric Diorama */
+.staff-world-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  background: rgba(45, 25, 13, 0.88);
+  color: #fffaf0;
+  border: 2px solid #fde68a;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.6rem;
+  font-weight: 900;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+  white-space: nowrap;
+  z-index: 9;
+}
+
+.staff-world-badge.barista-pos {
+  left: 29%;
+  top: 27%;
+}
+
+.staff-world-badge.baker-pos {
+  left: 69%;
+  top: 17%;
+}
+
+.staff-world-badge.promoter-pos {
+  left: 50%;
+  top: 72%;
+  border-color: #5eead4;
+}
+
+.staff-prog-track {
+  width: 52px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.staff-prog-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #fde047, #34d399);
+  transition: width 0.1s linear;
 }
 
 .world-pill-bubble {
@@ -1411,6 +1465,89 @@ button:disabled {
   background: #e5d2ba;
   padding: 4px;
   border-radius: 14px;
+}
+
+.eod-tabs.four {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+/* Staff Hiring Tab */
+.staff-overview-banner {
+  background: linear-gradient(180deg, #52321e 0%, #3a2112 100%);
+  color: #fffaf2;
+  border-radius: 14px;
+  padding: 9px 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.staff-overview-banner small {
+  display: block;
+  font-size: 0.65rem;
+  opacity: 0.8;
+}
+
+.staff-overview-banner strong {
+  font-size: 0.88rem;
+}
+
+.staff-card {
+  background: #fffdf8;
+  border: 1.5px solid var(--border-warm);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.staff-card.working {
+  border-color: #2c9c8c;
+  background: #f3fcf9;
+}
+
+.staff-card.off {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.staff-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+
+.wage-line {
+  font-size: 0.67rem;
+  font-weight: 800;
+  color: #b45309;
+  margin-top: 3px;
+}
+
+.staff-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+}
+
+.shift-toggle-btn {
+  padding: 5px 10px;
+  border-radius: 10px;
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+
+.shift-toggle-btn.on {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.shift-toggle-btn.off {
+  background: #e2e8f0;
+  color: #475569;
 }
 
 .eod-tab {

@@ -115,17 +115,40 @@ export interface DaySummary {
   bakeryRevenue: number;
   tips: number;
   servedCount: number;
+  autoServedCount: number;
   missedCount: number;
   burntCount: number;
   maxCombo: number;
   interestDue: number;
   interestPaid: boolean;
+  wagesPaid: number;
 }
 
 export interface UpgradesState {
   espressoLevel: number; // 1..3
   ovenLevel: number; // 1..3
   interiorLevel: number; // 1..3
+}
+
+export type StaffRoleId = 'baker' | 'barista' | 'promoter';
+
+export interface StaffMemberState {
+  level: number; // 0 = not hired, 1 = hired, 2 = skilled
+  active: boolean; // can toggle day off to save daily wage
+}
+
+export type StaffState = Record<StaffRoleId, StaffMemberState>;
+
+export interface StaffDef {
+  id: StaffRoleId;
+  name: string;
+  roleTitle: string;
+  emoji: string;
+  hireCost: number;
+  upgradeCost: number;
+  dailyWages: [number, number]; // Lv1, Lv2
+  trafficBonus: [number, number]; // e.g. 0.2 = +20% customer flow
+  descriptions: [string, string]; // Lv1, Lv2
 }
 
 export interface LifetimeStats {
@@ -150,6 +173,7 @@ export interface GameState {
   dailyInterestRate: number;
   inventory: Inventory;
   upgrades: UpgradesState;
+  staff: StaffState;
   lastDaySummary: DaySummary | null;
   bankruptcyReason: BankruptcyReason | null;
   stats: LifetimeStats;

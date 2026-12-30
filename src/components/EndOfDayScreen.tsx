@@ -7,17 +7,22 @@ import {
   Package,
   Sparkles,
   TrendingDown,
+  Users,
   Wrench,
 } from 'lucide-react';
-import { INGREDIENT_LIST, INGREDIENTS, UPGRADE_DEFS } from '../game/constants';
+import { INGREDIENT_LIST, INGREDIENTS, STAFF_LIST, UPGRADE_DEFS } from '../game/constants';
 import {
   calculateDailyInterest,
+  calculateDailyStaffWages,
   formatWon,
   formatWonCompact,
+  getActiveStaffCount,
   getCafeRenovationStage,
+  getCustomerTrafficMultiplier,
+  getMaxCustomers,
 } from '../game/economy';
 import { sound } from '../game/sound';
-import { GameState, IngredientId, UpgradesState } from '../game/types';
+import { GameState, IngredientId, StaffRoleId, UpgradesState } from '../game/types';
 
 interface SettlementProps {
   game: GameState;
@@ -33,7 +38,7 @@ export const DaySettlementScreen: React.FC<SettlementProps> = ({
 
   const stageInfo = getCafeRenovationStage(game);
   const gross = s.coffeeRevenue + s.bakeryRevenue + s.tips;
-  const netAfterInterest = gross - s.interestDue;
+  const netAfterCosts = gross - s.interestDue - (s.wagesPaid ?? 0);
 
   return (
     <div className="game-stage-frame overlay-mode">
@@ -72,12 +77,18 @@ export const DaySettlementScreen: React.FC<SettlementProps> = ({
               <span>🏦 일일 대출 이자 납부 완료</span>
               <strong>-{formatWon(s.interestDue)}</strong>
             </div>
+            {(s.wagesPaid ?? 0) > 0 && (
+              <div className="receipt-row danger-row">
+                <span>👥 알바생 일급 지급</span>
+                <strong>-{formatWon(s.wagesPaid)}</strong>
+              </div>
+            )}
             <div className="receipt-divider" />
             <div className="receipt-row total">
               <span>오늘 순수익</span>
-              <strong className={netAfterInterest >= 0 ? 'green-txt' : 'red-txt'}>
-                {netAfterInterest >= 0 ? '+' : ''}
-                {formatWon(netAfterInterest)}
+              <strong className={netAfterCosts >= 0 ? 'green-txt' : 'red-txt'}>
+                {netAfterCosts >= 0 ? '+' : ''}
+                {formatWon(netAfterCosts)}
               </strong>
             </div>
           </div>
@@ -88,12 +99,14 @@ export const DaySettlementScreen: React.FC<SettlementProps> = ({
               <strong>{s.servedCount}명</strong>
             </div>
             <div className="mini-kpi">
-              <small>놓침</small>
-              <strong className={s.missedCount > 0 ? 'red-txt' : ''}>{s.missedCount}명</strong>
+              <small>알바 자동</small>
+              <strong className="green-txt">{s.autoServedCount ?? 0}명</strong>
             </div>
             <div className="mini-kpi">
-              <small>탄 빵</small>
-              <strong className={s.burntCount > 0 ? 'red-txt' : ''}>{s.burntCount}개</strong>
+              <small>놓침/탄빵</small>
+              <strong className={s.missedCount + s.burntCount > 0 ? 'red-txt' : ''}>
+                {s.missedCount}/{s.burntCount}
+              </strong>
             </div>
             <div className="mini-kpi">
               <small>최고 콤보</small>
@@ -120,7 +133,7 @@ export const DaySettlementScreen: React.FC<SettlementProps> = ({
               onProceedToMarket();
             }}
           >
-            원자재 발주 & 대출 상환 <ArrowRight size={18} />
+            발주 · 알바고용 · 대출상환 <ArrowRight size={18} />
           </button>
         </div>
       </div>
@@ -133,6 +146,8 @@ interface EndOfDayMarketProps {
   onBuySupplies: (cart: Partial<Record<IngredientId, number>>) => void;
   onRepayDebt: (amount: number) => void;
   onBuyUpgrade: (key: keyof UpgradesState) => void;
+  onHireOrUpgradeStaff: (roleId: StaffRoleId) => void;
+  onToggleStaffShift: (roleId: StaffRoleId) => void;
   onStartNextDay: () => void;
 }
 
@@ -141,11 +156,18 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
   onBuySupplies,
   onRepayDebt,
   onBuyUpgrade,
+  onHireOrUpgradeStaff,
+  onToggleStaffShift,
   onStartNextDay,
 }) => {
-  const [tab, setTab] = useState<'supplies' | 'bank' | 'upgrades'>('supplies');
+  const [tab, setTab] = useState<'supplies' | 'staff' | 'bank' | 'upgrades'>('supplies');
   const [cart, setCart] = useState<Partial<Record<IngredientId, number>>>({});
   const stageInfo = useMemo(() => getCafeRenovationStage(game), [game]);
+
+  const activeStaffCount = getActiveStaffCount(game.staff);
+  const dailyWages = calculateDailyStaffWages(game.staff);
+  const trafficBoostPct = Math.round((getCustomerTrafficMultiplier(game.staff) - 1) * 100);
+  const maxSeats = getMaxCustomers(game.staff);
 
   const cartTotal = useMemo(() => {
     return Object.entries(cart).reduce((sum, [id, packs]) => {
@@ -171,9 +193,12 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
 
   const applyRecommendedBundle = () => {
     sound.playTap();
+    // Scale recommended stock automatically with hired staff so automation never stalls
+    const staffBonus = activeStaffCount * 8;
     const rec: Partial<Record<IngredientId, number>> = {};
     for (const item of INGREDIENT_LIST) {
-      const target = item.id === 'beans' || item.id === 'flour' ? 14 : 10;
+      const baseTarget = item.id === 'beans' || item.id === 'flour' ? 18 : 12;
+      const target = baseTarget + staffBonus;
       const missing = Math.max(0, target - game.inventory[item.id]);
       if (missing > 0) {
         rec[item.id] = Math.ceil(missing / item.packSize);
@@ -190,7 +215,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
   };
 
   const lowStockWarning =
-    game.inventory.beans < 4 || game.inventory.flour < 3 || game.inventory.milk < 3;
+    game.inventory.beans < 6 || game.inventory.flour < 5 || game.inventory.milk < 4;
 
   return (
     <div className="game-stage-frame overlay-mode">
@@ -210,8 +235,8 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
             </div>
           </div>
 
-          {/* Glossy Tabs */}
-          <div className="eod-tabs">
+          {/* 4 Glossy Tabs */}
+          <div className="eod-tabs four">
             <button
               type="button"
               className={`eod-tab ${tab === 'supplies' ? 'active' : ''}`}
@@ -220,7 +245,17 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('supplies');
               }}
             >
-              <Package size={15} /> 발주
+              <Package size={14} /> 발주
+            </button>
+            <button
+              type="button"
+              className={`eod-tab ${tab === 'staff' ? 'active' : ''}`}
+              onClick={() => {
+                sound.playTap();
+                setTab('staff');
+              }}
+            >
+              <Users size={14} /> 알바{activeStaffCount > 0 ? `(${activeStaffCount})` : ''}
             </button>
             <button
               type="button"
@@ -230,7 +265,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('bank');
               }}
             >
-              <Building2 size={15} /> 대출상환
+              <Building2 size={14} /> 대출
             </button>
             <button
               type="button"
@@ -240,7 +275,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('upgrades');
               }}
             >
-              <Wrench size={15} /> 리노베이션
+              <Wrench size={14} /> 시설
             </button>
           </div>
 
@@ -248,13 +283,16 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
           {tab === 'supplies' && (
             <div className="tab-body">
               <div className="supply-toolbar">
-                <p className="hint-txt">현금 부족 시 부족분은 자동으로 빚에 가산됩니다.</p>
+                <p className="hint-txt">
+                  현금 부족 시 부족분은 빚에 가산됩니다.
+                  {activeStaffCount > 0 && ' (알바 인원에 맞춰 넉넉히 발주 추천!)'}
+                </p>
                 <button
                   type="button"
                   className="glossy-btn xs gold"
                   onClick={applyRecommendedBundle}
                 >
-                  <Sparkles size={13} /> 부족분 자동담기
+                  <Sparkles size={13} /> 추천 자동담기
                 </button>
               </div>
 
@@ -263,7 +301,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                   const qty = cart[item.id] ?? 0;
                   const stock = game.inventory[item.id];
                   return (
-                    <div key={item.id} className={`supply-card ${stock <= 3 ? 'low-stock' : ''}`}>
+                    <div key={item.id} className={`supply-card ${stock <= 5 ? 'low-stock' : ''}`}>
                       <div className="supply-info">
                         <div className="supply-name">
                           <span className="supply-emoji">{item.emoji}</span>
@@ -275,7 +313,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                             </small>
                           </div>
                         </div>
-                        <span className={`stock-pill ${stock <= 3 ? 'low' : ''}`}>
+                        <span className={`stock-pill ${stock <= 5 ? 'low' : ''}`}>
                           {stock}
                           {item.unitLabel}
                         </span>
@@ -328,7 +366,104 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
             </div>
           )}
 
-          {/* Tab 2: Bank / Loan */}
+          {/* Tab 2: Staff Hiring & Automation */}
+          {tab === 'staff' && (
+            <div className="tab-body">
+              <div className="staff-overview-banner">
+                <div>
+                  <small>손님 유입 & 좌석</small>
+                  <strong>
+                    +{trafficBoostPct}% · 최대 {maxSeats}석
+                  </strong>
+                </div>
+                <div>
+                  <small>내일 예상 알바 일급</small>
+                  <strong className="amber-txt">{formatWon(dailyWages)} / 일</strong>
+                </div>
+              </div>
+
+              <p className="hint-txt">
+                알바생을 고용하면 <strong>자동 제빵·커피·서빙</strong>으로 회전율이 빨라지고,
+                지나가던 손님이 훨씬 많이 방문해 매출이 크게 증가합니다!
+              </p>
+
+              <div className="upgrade-list">
+                {STAFF_LIST.map((def) => {
+                  const member = game.staff[def.id];
+                  const isHired = member.level > 0;
+                  const isMax = member.level >= 2;
+                  const cost = isHired ? def.upgradeCost : def.hireCost;
+                  const canAfford = !isMax && game.cash >= cost;
+                  const currentWage = isHired ? def.dailyWages[member.level - 1] : def.dailyWages[0];
+
+                  return (
+                    <div
+                      key={def.id}
+                      className={`staff-card ${isHired ? (member.active ? 'working' : 'off') : ''}`}
+                    >
+                      <div className="staff-card-top">
+                        <div className="upgrade-top">
+                          <span className="upgrade-emoji">{def.emoji}</span>
+                          <div className="upgrade-info">
+                            <strong>
+                              {def.name} · {def.roleTitle}
+                              {isHired && <span className="lv-pill">Lv.{member.level}</span>}
+                            </strong>
+                            <small>
+                              {isHired ? def.descriptions[member.level - 1] : def.descriptions[0]}
+                            </small>
+                            {isHired && !isMax && (
+                              <div className="next-desc">Lv.2 효과: {def.descriptions[1]}</div>
+                            )}
+                            <div className="wage-line">
+                              일급 {formatWon(currentWage)}/일
+                              {!isHired && ` · 고용 후 즉시 자동화 가동`}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="staff-card-actions">
+                        {isHired && (
+                          <button
+                            type="button"
+                            className={`shift-toggle-btn ${member.active ? 'on' : 'off'}`}
+                            onClick={() => {
+                              sound.playTap();
+                              onToggleStaffShift(def.id);
+                            }}
+                          >
+                            {member.active ? '출근중 ✓' : '휴무 (일급 ₩0)'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`glossy-btn sm ${isMax ? 'done' : isHired ? 'gold' : 'cream'}`}
+                          disabled={!canAfford}
+                          onClick={() => {
+                            sound.playPerfect();
+                            onHireOrUpgradeStaff(def.id);
+                          }}
+                        >
+                          {isMax ? (
+                            <>
+                              <CheckCircle2 size={14} /> MAX
+                            </>
+                          ) : isHired ? (
+                            `숙련 Lv.2 · ${formatWon(cost)}`
+                          ) : (
+                            `고용하기 · ${formatWon(cost)}`
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: Bank / Loan */}
           {tab === 'bank' && (
             <div className="tab-body">
               <div className="bank-summary-card">
@@ -405,7 +540,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
             </div>
           )}
 
-          {/* Tab 3: Upgrades / Renovation */}
+          {/* Tab 4: Upgrades / Renovation */}
           {tab === 'upgrades' && (
             <div className="tab-body">
               <div className="renovation-preview">

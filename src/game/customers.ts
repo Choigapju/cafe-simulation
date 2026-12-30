@@ -85,12 +85,13 @@ export function generateCustomerOrder(
   slotIndex: number,
   day: number,
   interiorLevel: number,
+  promoterLevel = 0,
 ): CustomerOrder {
   const archetype = pickRandom(CUSTOMER_ARCHETYPES);
   const roll = Math.random();
 
-  // Day 1 slightly gentler (more single items), later days more Coffee + Bread combos!
-  const comboChance = Math.min(0.68, 0.42 + (day - 1) * 0.05);
+  // Higher combo order ratio makes revenue more rewarding!
+  const comboChance = Math.min(0.72, 0.52 + (day - 1) * 0.04);
   const breadOnlyChance = 0.16;
 
   let coffeeId: CoffeeId | null = null;
@@ -105,10 +106,14 @@ export function generateCustomerOrder(
     coffeeId = pickRandom(COFFEE_LIST).id;
   }
 
-  // Slight patience tightening on later days, offset by interior upgrades
-  const dayFactor = Math.max(0.78, 1 - (day - 1) * 0.02);
+  // Slight patience tightening on later days, offset by interior upgrades & promoter
+  const dayFactor = Math.max(0.82, 1 - (day - 1) * 0.015);
+  const promoterBonus = promoterLevel >= 2 ? 1.25 : promoterLevel === 1 ? 1.1 : 1.0;
   const maxPatienceSec = Math.round(
-    archetype.basePatienceSec * dayFactor * getPatienceMultiplier(interiorLevel),
+    archetype.basePatienceSec *
+      dayFactor *
+      getPatienceMultiplier(interiorLevel) *
+      promoterBonus,
   );
 
   return {
