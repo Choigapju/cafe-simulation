@@ -44,6 +44,7 @@ import {
   resolveCupRecipe,
 } from '../game/economy';
 import { generateCustomerOrder } from '../game/customers';
+import { stepOvensTick } from '../game/simulation';
 import { sound } from '../game/sound';
 import {
   BreadId,
@@ -224,16 +225,14 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     const interval = window.setInterval(() => {
       const dt = 0.1;
 
-      // 1. Clock
-      setElapsedSec((prev) => {
-        const next = prev + dt;
-        elapsedRef.current = next;
-        if (next >= dayDuration) {
-          window.setTimeout(() => triggerDayEnd(), 50);
-          return dayDuration;
-        }
-        return next;
-      });
+      // 1. Clock (computed synchronously from ref)
+      const nextElapsed = Math.min(dayDuration, elapsedRef.current + dt);
+      elapsedRef.current = nextElapsed;
+      setElapsedSec(nextElapsed);
+      if (nextElapsed >= dayDuration) {
+        window.setTimeout(() => triggerDayEnd(), 50);
+        return;
+      }
 
       // 2. Player espresso extraction
       setCup((prev) => {
@@ -247,65 +246,33 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         return { ...prev, espressoProgress: nextProgress };
       });
 
-      // 3. Ovens baking, burning, and Auto-Baker pulling finished bread!
-      let pulledBreads: BreadId[] = [];
-      let currentDisplayLen = displayRef.current.length;
+      // 3. Ovens baking, burning, and Auto-Baker pulling finished bread synchronously!
+      const ovenTick = stepOvensTick(ovensRef.current, displayRef.current.length, {
+        dt,
+        bakeSpeed,
+        burnBonus,
+        bakerLevel,
+      });
 
-      setOvens((prev) =>
-        prev.map((slot) => {
-          if (slot.status === 'baking' && slot.breadId) {
-            const recipe = BREAD_RECIPES[slot.breadId];
-            const duration = recipe.bakeSeconds / bakeSpeed;
-            const nextProg = slot.progress + (dt / duration) * 100;
-            if (nextProg >= 100) {
-              sound.playOvenDing();
-              return {
-                ...slot,
-                status: 'ready',
-                progress: 100,
-                readyElapsed: 0,
-                burnGrace: recipe.burnGraceSeconds + burnBonus,
-              };
-            }
-            return { ...slot, progress: nextProg };
-          }
-          if (slot.status === 'ready' && slot.breadId) {
-            const nextElapsed = slot.readyElapsed + dt;
-            // Auto-Baker (민지) pulls finished bread safely before it burns!
-            const pullDelay = bakerLevel >= 2 ? 0.3 : 0.7;
-            if (
-              bakerLevel > 0 &&
-              nextElapsed >= pullDelay &&
-              currentDisplayLen + pulledBreads.length < MAX_DISPLAY_BREADS
-            ) {
-              pulledBreads.push(slot.breadId);
-              statsRef.current.bakedCount += 1;
-              return {
-                ...slot,
-                breadId: null,
-                status: 'empty',
-                progress: 0,
-                readyElapsed: 0,
-              };
-            }
-            if (nextElapsed >= slot.burnGrace) {
-              statsRef.current.burntCount += 1;
-              sound.playError();
-              return { ...slot, status: 'burnt', readyElapsed: slot.burnGrace };
-            }
-            return { ...slot, readyElapsed: nextElapsed };
-          }
-          return slot;
-        }),
-      );
+      if (ovenTick.dingCount > 0) sound.playOvenDing();
+      if (ovenTick.burntCount > 0) {
+        statsRef.current.burntCount += ovenTick.burntCount;
+        sound.playError();
+      }
 
-      if (pulledBreads.length > 0) {
-        sound.playTap();
-        setDisplayBreads((prev) => {
-          const next = [...prev, ...pulledBreads].slice(0, MAX_DISPLAY_BREADS);
-          displayRef.current = next;
-          return next;
-        });
+      let latestOvens = ovenTick.nextOvens;
+      ovensRef.current = latestOvens;
+      setOvens(latestOvens);
+
+      if (ovenTick.pulledBreads.length > 0) {
+        statsRef.current.bakedCount += ovenTick.pulledBreads.length;
+        const nextDisplay = [...displayRef.current, ...ovenTick.pulledBreads].slice(
+          0,
+          MAX_DISPLAY_BREADS,
+        );
+        displayRef.current = nextDisplay;
+        setDisplayBreads(nextDisplay);
+        sound.playPerfect();
       }
 
       // 4. Auto-Baker (민지) loads dough into empty ovens automatically
@@ -313,24 +280,22 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         bakerCooldownRef.current -= dt;
         if (bakerCooldownRef.current <= 0) {
           bakerCooldownRef.current = bakerCycleSec;
-          const emptySlot = ovensRef.current.find((o) => o.status === 'empty');
-          const bakingCount = ovensRef.current.filter(
+          const emptySlot = latestOvens.find((o) => o.status === 'empty');
+          const bakingCount = latestOvens.filter(
             (o) => o.status === 'baking' || o.status === 'ready',
           ).length;
 
           if (emptySlot && displayRef.current.length + bakingCount < MAX_DISPLAY_BREADS) {
-            // Prioritize bread currently requested by seated customers
             const wantedBread = customersRef.current
               .map((c) => c.breadId)
               .find(
                 (bId): bId is BreadId =>
                   bId !== null &&
                   !displayRef.current.includes(bId) &&
-                  !ovensRef.current.some((o) => o.breadId === bId) &&
+                  !latestOvens.some((o) => o.breadId === bId) &&
                   hasIngredients(invRef.current, BREAD_RECIPES[bId].ingredients),
               );
 
-            // Otherwise bake whichever bread we have least of on display
             const fallbackBread = [...BREAD_LIST]
               .sort(
                 (a, b) =>
@@ -344,19 +309,19 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               const nextInv = consumeIngredients(invRef.current, BREAD_RECIPES[chosen].ingredients);
               invRef.current = nextInv;
               setInventory(nextInv);
-              setOvens((prev) =>
-                prev.map((slot) =>
-                  slot.id === emptySlot.id
-                    ? {
-                        ...slot,
-                        breadId: chosen,
-                        status: 'baking',
-                        progress: 0,
-                        readyElapsed: 0,
-                      }
-                    : slot,
-                ),
+              latestOvens = latestOvens.map((slot) =>
+                slot.id === emptySlot.id
+                  ? {
+                      ...slot,
+                      breadId: chosen,
+                      status: 'baking' as const,
+                      progress: 0,
+                      readyElapsed: 0,
+                    }
+                  : slot,
               );
+              ovensRef.current = latestOvens;
+              setOvens(latestOvens);
             }
           }
         }
@@ -504,61 +469,59 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         }
       }
 
-      // 7. Customer patience & dynamic spawning (scales up cleanly with hired staff!)
-      setCustomers((prev) => {
-        let lostAny = false;
-        const updated: CustomerOrder[] = [];
+      // 7. Customer patience & dynamic spawning (synchronous from ref, zero StrictMode double-fire)
+      let lostAny = false;
+      const updatedCustomers: CustomerOrder[] = [];
 
-        for (const c of prev) {
-          if (c.mood === 'served') continue;
-          const drain = (dt / c.maxPatienceSec) * 100;
-          const nextPatience = c.patience - drain;
-          if (nextPatience <= 0) {
-            lostAny = true;
-            statsRef.current.missedCount += 1;
-            continue;
-          }
-          const mood: CustomerOrder['mood'] =
-            nextPatience > 55 ? 'happy' : nextPatience > 25 ? 'neutral' : 'impatient';
-          updated.push({ ...c, patience: nextPatience, mood });
+      for (const c of customersRef.current) {
+        if (c.mood === 'served') continue;
+        const drain = (dt / c.maxPatienceSec) * 100;
+        const nextPatience = c.patience - drain;
+        if (nextPatience <= 0) {
+          lostAny = true;
+          statsRef.current.missedCount += 1;
+          continue;
         }
+        const mood: CustomerOrder['mood'] =
+          nextPatience > 55 ? 'happy' : nextPatience > 25 ? 'neutral' : 'impatient';
+        updatedCustomers.push({ ...c, patience: nextPatience, mood });
+      }
 
-        if (lostAny) {
-          comboRef.current = 0;
-          setCombo(0);
-          sound.playError();
-          pushToast('손님이 기다리다 떠났어요!', 'warn');
+      if (lostAny) {
+        comboRef.current = 0;
+        setCombo(0);
+        sound.playError();
+        pushToast('손님이 기다리다 떠났어요!', 'warn');
+      }
+
+      spawnCooldownRef.current -= dt;
+      const shouldSpawn =
+        spawnCooldownRef.current <= 0 &&
+        updatedCustomers.length < maxCustomers &&
+        elapsedRef.current < dayDuration - 6;
+
+      if (shouldSpawn) {
+        const occupied = new Set(updatedCustomers.map((c) => c.slotIndex));
+        const slotList = maxCustomers >= 4 ? [0, 1, 2, 3] : [0, 1, 2];
+        const freeSlot = slotList.find((s) => !occupied.has(s));
+        if (freeSlot !== undefined) {
+          updatedCustomers.push(
+            generateCustomerOrder(
+              freeSlot,
+              game.day,
+              game.upgrades.interiorLevel,
+              promoterLevel,
+            ),
+          );
+          const rawBase = Math.max(2.6, 4.3 - (game.day - 1) * 0.12);
+          const adjusted = Math.max(1.3, rawBase / trafficMultiplier);
+          spawnCooldownRef.current = adjusted + Math.random() * 1.1;
         }
+      }
 
-        spawnCooldownRef.current -= dt;
-        const shouldSpawn =
-          spawnCooldownRef.current <= 0 &&
-          updated.length < maxCustomers &&
-          elapsedRef.current < dayDuration - 6;
-
-        if (shouldSpawn) {
-          const occupied = new Set(updated.map((c) => c.slotIndex));
-          const slotList = maxCustomers >= 4 ? [0, 1, 2, 3] : [0, 1, 2];
-          const freeSlot = slotList.find((s) => !occupied.has(s));
-          if (freeSlot !== undefined) {
-            updated.push(
-              generateCustomerOrder(
-                freeSlot,
-                game.day,
-                game.upgrades.interiorLevel,
-                promoterLevel,
-              ),
-            );
-            const rawBase = Math.max(2.6, 4.3 - (game.day - 1) * 0.12);
-            const adjusted = Math.max(1.3, rawBase / trafficMultiplier);
-            spawnCooldownRef.current = adjusted + Math.random() * 1.1;
-          }
-        }
-
-        const sorted = updated.sort((a, b) => a.slotIndex - b.slotIndex);
-        customersRef.current = sorted;
-        return sorted;
-      });
+      const sortedCustomers = updatedCustomers.sort((a, b) => a.slotIndex - b.slotIndex);
+      customersRef.current = sortedCustomers;
+      setCustomers(sortedCustomers);
     }, 100);
 
     return () => window.clearInterval(interval);
@@ -710,40 +673,40 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       return next;
     });
     sound.playTap();
-    setOvens((prev) =>
-      prev.map((slot, i) =>
-        i === emptyIdx
-          ? {
-              ...slot,
-              breadId,
-              status: 'baking',
-              progress: 0,
-              readyElapsed: 0,
-            }
-          : slot,
-      ),
+    const nextOvens = ovensRef.current.map((slot, i) =>
+      i === emptyIdx
+        ? {
+            ...slot,
+            breadId,
+            status: 'baking' as const,
+            progress: 0,
+            readyElapsed: 0,
+          }
+        : slot,
     );
+    ovensRef.current = nextOvens;
+    setOvens(nextOvens);
   };
 
   const handleOvenSlotTap = (slotId: number) => {
-    const slot = ovens.find((o) => o.id === slotId);
+    const slot = ovensRef.current.find((o) => o.id === slotId);
     if (!slot) return;
 
     if (slot.status === 'burnt') {
       sound.playTap();
-      setOvens((prev) =>
-        prev.map((o) =>
-          o.id === slotId
-            ? { ...o, breadId: null, status: 'empty', progress: 0, readyElapsed: 0 }
-            : o,
-        ),
+      const nextOvens = ovensRef.current.map((o) =>
+        o.id === slotId
+          ? { ...o, breadId: null, status: 'empty' as const, progress: 0, readyElapsed: 0 }
+          : o,
       );
+      ovensRef.current = nextOvens;
+      setOvens(nextOvens);
       pushToast('탄 빵을 버렸어요', 'warn');
       return;
     }
 
     if (slot.status === 'ready' && slot.breadId) {
-      if (displayBreads.length >= MAX_DISPLAY_BREADS) {
+      if (displayRef.current.length >= MAX_DISPLAY_BREADS) {
         sound.playError();
         pushToast('빵 진열대가 가득 찼어요! (최대 6개)', 'warn');
         return;
@@ -751,18 +714,16 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       const bakedId = slot.breadId;
       statsRef.current.bakedCount += 1;
       sound.playPerfect();
-      setDisplayBreads((prev) => {
-        const next = [...prev, bakedId];
-        displayRef.current = next;
-        return next;
-      });
-      setOvens((prev) =>
-        prev.map((o) =>
-          o.id === slotId
-            ? { ...o, breadId: null, status: 'empty', progress: 0, readyElapsed: 0 }
-            : o,
-        ),
+      const nextDisplay = [...displayRef.current, bakedId];
+      displayRef.current = nextDisplay;
+      setDisplayBreads(nextDisplay);
+      const nextOvens = ovensRef.current.map((o) =>
+        o.id === slotId
+          ? { ...o, breadId: null, status: 'empty' as const, progress: 0, readyElapsed: 0 }
+          : o,
       );
+      ovensRef.current = nextOvens;
+      setOvens(nextOvens);
     }
   };
 

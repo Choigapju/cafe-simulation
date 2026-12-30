@@ -15,7 +15,8 @@ import {
   settleDayEnd,
   toggleStaffShift,
 } from './economy';
-import { CupBuilderState, GameState } from './types';
+import { CupBuilderState, GameState, OvenSlot } from './types';
+import { stepOvensTick } from './simulation';
 
 describe('cafe economy, loan & staff automation rules', () => {
   it('calculates rounded daily interest and zero interest when debt is paid off', () => {
@@ -184,5 +185,48 @@ describe('cafe economy, loan & staff automation rules', () => {
 
     const luxury = { ...start, debt: 200_000 };
     expect(getCafeRenovationStage(luxury).stage).toBe(3);
+  });
+
+  it('auto-baker pulls finished bread synchronously into display without losing it', () => {
+    const ovens: OvenSlot[] = [
+      {
+        id: 0,
+        breadId: 'croissant',
+        status: 'ready',
+        progress: 100,
+        readyElapsed: 0.65,
+        burnGrace: 9.5,
+      },
+      {
+        id: 1,
+        breadId: 'salt_bread',
+        status: 'ready',
+        progress: 100,
+        readyElapsed: 0.65,
+        burnGrace: 10,
+      },
+    ];
+
+    const res = stepOvensTick(ovens, 2, {
+      dt: 0.1,
+      bakeSpeed: 1,
+      burnBonus: 0,
+      bakerLevel: 1,
+    });
+
+    expect(res.pulledBreads).toEqual(['croissant', 'salt_bread']);
+    expect(res.nextOvens[0].status).toBe('empty');
+    expect(res.nextOvens[1].status).toBe('empty');
+
+    // If display is already full (6/6), auto-baker does NOT discard the bread
+    const fullRes = stepOvensTick(ovens, 6, {
+      dt: 0.1,
+      bakeSpeed: 1,
+      burnBonus: 0,
+      bakerLevel: 1,
+    });
+    expect(fullRes.pulledBreads).toEqual([]);
+    expect(fullRes.nextOvens[0].status).toBe('ready');
+    expect(fullRes.nextOvens[0].breadId).toBe('croissant');
   });
 });
