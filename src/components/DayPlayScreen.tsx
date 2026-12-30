@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookOpen,
   Clock,
+  FastForward,
   Flame,
+  Home,
   Pause,
   Play,
   Sparkles,
@@ -10,7 +12,6 @@ import {
   Volume2,
   VolumeX,
   AlertTriangle,
-  FastForward,
 } from 'lucide-react';
 import {
   BREAD_LIST,
@@ -25,8 +26,10 @@ import {
   calculateDailyInterest,
   consumeIngredients,
   formatWon,
+  formatWonCompact,
   getBakeSpeedMultiplier,
   getBurnGraceBonus,
+  getCafeRenovationStage,
   getEspressoDurationMs,
   getGoldenTipBonus,
   getInteriorTipBonus,
@@ -64,6 +67,13 @@ const EMPTY_CUP: CupBuilderState = {
   hasSyrup: false,
 };
 
+// Isometric counter chair anchor positions (tuned for the 9:16 diorama counter)
+const SEAT_POSITIONS: Array<{ left: string; top: string }> = [
+  { left: '46%', top: '47%' },
+  { left: '66%', top: '43%' },
+  { left: '84%', top: '39%' },
+];
+
 interface DayPlayScreenProps {
   game: GameState;
   muted: boolean;
@@ -93,6 +103,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const difficultyCfg = DIFFICULTIES[game.difficulty];
   const dayDuration = difficultyCfg.dayDurationSec;
   const dailyInterest = calculateDailyInterest(game.debt, game.dailyInterestRate);
+  const stageInfo = useMemo(() => getCafeRenovationStage(game), [game]);
 
   const [elapsedSec, setElapsedSec] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -120,7 +131,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const [combo, setCombo] = useState(0);
   const [toasts, setToasts] = useState<FloatingToast[]>([]);
 
-  // Mutable day stats tracked in ref so day-end callback always gets exact numbers
   const statsRef = useRef({
     coffeeRevenue: 0,
     bakeryRevenue: 0,
@@ -143,7 +153,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const pushToast = useCallback(
     (text: string, kind: FloatingToast['kind'], subtext?: string) => {
       const id = toastSeqRef.current++;
-      setToasts((prev) => [...prev.slice(-3), { id, text, subtext, kind }]);
+      setToasts((prev) => [...prev.slice(-2), { id, text, subtext, kind }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 1700);
@@ -174,7 +184,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     const interval = window.setInterval(() => {
       const dt = 0.1;
 
-      // 1. Advance clock
       setElapsedSec((prev) => {
         const next = prev + dt;
         elapsedRef.current = next;
@@ -185,10 +194,9 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         return next;
       });
 
-      // 2. Espresso pulling progress
       setCup((prev) => {
         if (prev.espressoState !== 'pulling') return prev;
-        const step = (100 / espressoMs) * 100; // per 100ms
+        const step = (100 / espressoMs) * 100;
         const nextProgress = prev.espressoProgress + step;
         if (nextProgress >= 100) {
           sound.playTap();
@@ -201,7 +209,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         return { ...prev, espressoProgress: nextProgress };
       });
 
-      // 3. Ovens baking & burning
       setOvens((prev) =>
         prev.map((slot) => {
           if (slot.status === 'baking' && slot.breadId) {
@@ -233,7 +240,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         }),
       );
 
-      // 4. Customer patience & spawning
       setCustomers((prev) => {
         let lostAny = false;
         const updated: CustomerOrder[] = [];
@@ -259,7 +265,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         }
 
         spawnCooldownRef.current -= dt;
-        // Stop spawning in final 8 seconds before closing
         const shouldSpawn =
           spawnCooldownRef.current <= 0 &&
           updated.length < MAX_CUSTOMERS &&
@@ -272,7 +277,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             updated.push(
               generateCustomerOrder(freeSlot, game.day, game.upgrades.interiorLevel),
             );
-            // Spawn pace speeds up gently across days
             const baseInterval = Math.max(3.6, 6.4 - (game.day - 1) * 0.25);
             spawnCooldownRef.current = baseInterval + Math.random() * 2.2;
           }
@@ -298,16 +302,13 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   // --- Barista actions ---
   const handleSelectCupTemp = (temp: CupTemp) => {
     sound.playTap();
-    setCup({
-      ...EMPTY_CUP,
-      temp,
-    });
+    setCup({ ...EMPTY_CUP, temp });
   };
 
   const handleEspressoAction = () => {
     if (!cup.temp) {
       sound.playError();
-      pushToast('먼저 HOT 또는 ICE 컵을 선택하세요!', 'warn');
+      pushToast('먼저 HOT / ICE 컵을 골라주세요!', 'warn');
       return;
     }
 
@@ -493,24 +494,23 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       setCustomers((prev) =>
         prev.map((c) =>
           c.id === customer.id
-            ? { ...c, patience: Math.max(5, c.patience - 12), feedback: '주문과 달라요!' }
+            ? { ...c, patience: Math.max(5, c.patience - 12), feedback: '다른 메뉴예요!' }
             : c,
         ),
       );
       return;
     }
 
-    // Exact match! Calculate payout + tips
     const coffeePrice = customer.coffeeId ? COFFEE_RECIPES[customer.coffeeId].price : 0;
     const breadPrice = customer.breadId ? BREAD_RECIPES[customer.breadId].price : 0;
 
     let tip = getInteriorTipBonus(game.upgrades.interiorLevel);
-    if (customer.patience >= 65) tip += 500; // fast service tip
+    if (customer.patience >= 65) tip += 500;
     if (customer.coffeeId && cup.espressoPerfect) {
       tip += getGoldenTipBonus(game.upgrades.espressoLevel);
     }
     if (customer.coffeeId && customer.breadId) {
-      tip += 400; // set menu satisfaction bonus
+      tip += 400;
     }
 
     const nextCombo = combo + 1;
@@ -534,7 +534,6 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       tip > 0 ? `팁 +${formatWon(tip)}${nextCombo >= 3 ? ` · 🔥${nextCombo}콤보` : ''}` : undefined,
     );
 
-    // Clear consumed items from tray & display
     if (customer.coffeeId) {
       setCup(EMPTY_CUP);
     }
@@ -543,11 +542,10 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       setSelectedBreadIdx(null);
     }
 
-    // Remove served customer
     setCustomers((prev) => prev.filter((c) => c.id !== customer.id));
   };
 
-  // Clock display: 09:00 to 18:00 (9 hours = 540 in-game minutes)
+  // Clock
   const totalInGameMin = Math.floor((elapsedSec / dayDuration) * 540);
   const clockHour = 9 + Math.floor(totalInGameMin / 60);
   const clockMin = totalInGameMin % 60;
@@ -555,80 +553,136 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const timeProgress = Math.min(100, (elapsedSec / dayDuration) * 100);
   const interestShortfall = Math.max(0, dailyInterest - cash);
 
+  const readyOvenSlot = ovens.find((o) => o.status === 'ready');
+  const burntOvenSlot = ovens.find((o) => o.status === 'burnt');
+
   return (
-    <div className="play-shell">
-      {/* Top HUD */}
-      <header className="hud-bar">
-        <div className="hud-top-row">
-          <div className="hud-day-badge">
-            <span className="day-pill">DAY {game.day}</span>
-            <span className="clock-pill">
-              <Clock size={14} /> {clockStr}
-            </span>
-            {combo >= 2 && <span className="combo-pill">🔥 {combo}연속</span>}
+    <div className="game-stage-frame">
+      {/* Full-bleed Isometric Cafe Diorama Background */}
+      <img
+        src={stageInfo.imageUrl}
+        alt={stageInfo.label}
+        className="diorama-bg"
+        draggable={false}
+      />
+      <div className="diorama-vignette" />
+
+      {/* Top Glossy Mobile Game Resource HUD */}
+      <header className="casual-top-hud">
+        <div className="avatar-badge-wrap">
+          <div className="avatar-frame">
+            <img src="./assets/barista-avatar.jpg" alt="사장님" />
+          </div>
+          <span className="day-level-pip">D{game.day}</span>
+        </div>
+
+        <div className="resource-pills">
+          <div className="res-pill cash">
+            <span className="res-orb gold">₩</span>
+            <div className="res-text">
+              <small>현금</small>
+              <strong>{formatWonCompact(cash)}</strong>
+            </div>
           </div>
 
-          <div className="hud-actions">
-            <button
-              className="icon-btn"
-              onClick={() => setShowRecipes(true)}
-              title="레시피 보기"
-              aria-label="레시피 보기"
-            >
-              <BookOpen size={17} />
-            </button>
-            <button
-              className="icon-btn"
-              onClick={() => setPaused((p) => !p)}
-              title={paused ? '재개' : '일시정지'}
-              aria-label={paused ? '재개' : '일시정지'}
-            >
-              {paused ? <Play size={17} /> : <Pause size={17} />}
-            </button>
-            <button
-              className="icon-btn"
-              onClick={onToggleMute}
-              title={muted ? '소리 켜기' : '음소거'}
-              aria-label={muted ? '소리 켜기' : '음소거'}
-            >
-              {muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-            </button>
-            <button
-              className="icon-btn danger-soft"
-              onClick={triggerDayEnd}
-              title="영업 조기 마감"
-              aria-label="영업 조기 마감"
-            >
-              <FastForward size={17} />
-            </button>
+          <div className="res-pill debt">
+            <span className="res-orb ruby">빚</span>
+            <div className="res-text">
+              <small>남은 대출</small>
+              <strong>{formatWonCompact(game.debt)}</strong>
+            </div>
+          </div>
+
+          <div className={`res-pill interest ${interestShortfall > 0 ? 'warn' : 'safe'}`}>
+            <span className="res-orb teal">%</span>
+            <div className="res-text">
+              <small>이자</small>
+              <strong>{formatWonCompact(dailyInterest)}</strong>
+            </div>
           </div>
         </div>
 
-        <div className="time-track">
-          <div className="time-fill" style={{ width: `${timeProgress}%` }} />
-        </div>
-
-        <div className="hud-finance-row">
-          <div className="finance-chip cash">
-            <span className="chip-label">보유 현금</span>
-            <strong className="chip-value">{formatWon(cash)}</strong>
-          </div>
-          <div className={`finance-chip interest ${interestShortfall > 0 ? 'warning' : 'safe'}`}>
-            <span className="chip-label">오늘 낼 이자</span>
-            <strong className="chip-value">
-              {formatWon(dailyInterest)}
-              {interestShortfall > 0 ? ' ⚠️' : ' ✓'}
-            </strong>
-          </div>
-          <div className="finance-chip debt">
-            <span className="chip-label">남은 빚</span>
-            <strong className="chip-value">{formatWon(game.debt)}</strong>
-          </div>
+        <div className="top-circle-btns">
+          <button
+            type="button"
+            className="glossy-circle-btn teal"
+            onClick={() => setPaused((p) => !p)}
+            aria-label={paused ? '재개' : '일시정지'}
+          >
+            {paused ? <Play size={16} /> : <Pause size={16} />}
+          </button>
+          <button
+            type="button"
+            className="glossy-circle-btn coral"
+            onClick={onToggleMute}
+            aria-label={muted ? '소리 켜기' : '음소거'}
+          >
+            {muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+          </button>
         </div>
       </header>
 
+      {/* Left Floating Glossy Side Badges */}
+      <aside className="side-badges left">
+        <button
+          type="button"
+          className="float-badge-btn"
+          onClick={() => {
+            sound.playTap();
+            setShowRecipes(true);
+          }}
+        >
+          <div className="float-badge-icon teal">
+            <BookOpen size={20} />
+          </div>
+          <span className="float-badge-label">레시피</span>
+        </button>
+
+        <div className="float-badge-btn static">
+          <div className="float-badge-icon gold">
+            <Home size={19} />
+            <span className="badge-pip">{stageInfo.stage}</span>
+          </div>
+          <span className="float-badge-label">상환 {stageInfo.repaidPct}%</span>
+        </div>
+
+        {combo >= 2 && (
+          <div className="float-badge-btn combo-pop">
+            <div className="float-badge-icon flame">
+              <Flame size={20} />
+            </div>
+            <span className="float-badge-label">{combo}연속!</span>
+          </div>
+        )}
+      </aside>
+
+      {/* Right Floating Glossy Side Badges */}
+      <aside className="side-badges right">
+        <div className="float-badge-btn static">
+          <div className="float-badge-icon clock-orb">
+            <Clock size={19} />
+          </div>
+          <span className="float-badge-label">{clockStr}</span>
+          <div className="mini-time-track">
+            <div className="mini-time-fill" style={{ width: `${timeProgress}%` }} />
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="float-badge-btn"
+          onClick={triggerDayEnd}
+          title="영업 조기 마감"
+        >
+          <div className="float-badge-icon coral">
+            <FastForward size={18} />
+          </div>
+          <span className="float-badge-label">영업마감</span>
+        </button>
+      </aside>
+
       {/* Floating Toasts */}
-      <div className="toast-stack" aria-live="polite">
+      <div className="toast-stack casual" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast-item ${t.kind}`}>
             <span>{t.text}</span>
@@ -637,260 +691,265 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         ))}
       </div>
 
-      {/* Customer Counter */}
-      <section className="counter-section">
-        <div className="counter-grid">
-          {[0, 1, 2].map((slotIdx) => {
-            const customer = customers.find((c) => c.slotIndex === slotIdx);
-            if (!customer) {
-              return (
-                <div key={slotIdx} className="customer-slot empty">
-                  <span className="empty-seat-dot" />
-                  <small>손님 대기중...</small>
-                </div>
-              );
+      {/* World-Space Isometric Interactive Layer */}
+      <div className="diorama-world-layer">
+        {/* Espresso Machine Live Bubble (left counter) */}
+        {cup.temp !== null && (
+          <div className="world-callout espresso-callout">
+            <div className="world-pill-bubble">
+              <CoffeeCupSvg cup={cup} size={40} />
+              {cup.espressoState === 'pulling' && (
+                <span className="world-mini-tag pulling">추출중</span>
+              )}
+              {resolvedCoffeeId && (
+                <span className="world-mini-tag ready">
+                  {cup.espressoPerfect ? '✨완벽' : '완성'}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Oven Live Alert Callout (right brick/stone oven) */}
+        {(readyOvenSlot || burntOvenSlot) && (
+          <button
+            type="button"
+            className={`world-callout oven-callout ${burntOvenSlot ? 'burnt' : 'ready'}`}
+            onClick={() =>
+              handleOvenSlotTap((readyOvenSlot ?? burntOvenSlot)!.id)
             }
-            const readyToServe = doesTrayMatchCustomer(customer);
-            const patienceClass =
-              customer.patience > 55 ? 'good' : customer.patience > 25 ? 'mid' : 'low';
+          >
+            <div className="world-speech-bubble small">
+              <BreadSvg
+                breadId={(readyOvenSlot ?? burntOvenSlot)!.breadId!}
+                burnt={!readyOvenSlot}
+                size={30}
+              />
+              <span>{readyOvenSlot ? '🔔 꺼내기!' : '🔥 탄 빵!'}</span>
+            </div>
+          </button>
+        )}
 
-            return (
-              <button
-                key={customer.id}
-                type="button"
-                className={`customer-card ${readyToServe ? 'match-ready' : ''} ${patienceClass}`}
-                onClick={() => handleServeCustomer(customer)}
-              >
-                <div className="customer-head">
-                  <CustomerAvatar archetypeId={customer.archetypeId} mood={customer.mood} size={46} />
-                  <div className="customer-meta">
-                    <div className="customer-name">{customer.name}</div>
-                    <div className="patience-bar">
-                      <div
-                        className={`patience-fill ${patienceClass}`}
-                        style={{ width: `${Math.max(0, customer.patience)}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
+        {/* 3 Seated Customers with Glossy Order Speech Bubbles */}
+        {[0, 1, 2].map((slotIdx) => {
+          const customer = customers.find((c) => c.slotIndex === slotIdx);
+          if (!customer) return null;
 
-                <div className="order-bubble">
+          const pos = SEAT_POSITIONS[slotIdx];
+          const readyToServe = doesTrayMatchCustomer(customer);
+          const patienceClass =
+            customer.patience > 55 ? 'good' : customer.patience > 25 ? 'mid' : 'low';
+
+          return (
+            <button
+              key={customer.id}
+              type="button"
+              className={`seat-customer ${readyToServe ? 'match-ready' : ''} ${patienceClass}`}
+              style={{ left: pos.left, top: pos.top }}
+              onClick={() => handleServeCustomer(customer)}
+            >
+              {/* Glossy White Speech Bubble (exact Gossip Harbor style!) */}
+              <div className={`order-speech-bubble ${readyToServe ? 'ready' : ''}`}>
+                <div className="speech-items">
                   {customer.coffeeId && (
-                    <div className="order-item-pill">
-                      <MiniCoffeeBadgeSvg coffeeId={customer.coffeeId} size={22} />
+                    <div className="speech-item">
+                      <MiniCoffeeBadgeSvg coffeeId={customer.coffeeId} size={28} />
                       <span>{COFFEE_RECIPES[customer.coffeeId].shortName}</span>
                     </div>
                   )}
                   {customer.breadId && (
-                    <div className="order-item-pill bread">
-                      <BreadSvg breadId={customer.breadId} size={20} />
+                    <div className="speech-item">
+                      <BreadSvg breadId={customer.breadId} size={26} />
                       <span>{BREAD_RECIPES[customer.breadId].shortName}</span>
                     </div>
                   )}
                 </div>
-
-                <div className={`serve-cta ${readyToServe ? 'active' : ''}`}>
-                  {readyToServe ? '✨ 탭하여 서빙!' : customer.feedback ?? customer.dialogue}
+                <div className="speech-patience">
+                  <div
+                    className={`patience-fill ${patienceClass}`}
+                    style={{ width: `${Math.max(0, customer.patience)}%` }}
+                  />
                 </div>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Active Serving Tray Bar */}
-      <section className="tray-bar">
-        <div className="tray-label">서빙 트레이</div>
-        <div className="tray-items">
-          <div className={`tray-slot ${resolvedCoffeeId ? 'filled' : ''}`}>
-            {resolvedCoffeeId ? (
-              <>
-                <MiniCoffeeBadgeSvg coffeeId={resolvedCoffeeId} size={24} />
-                <span>{COFFEE_RECIPES[resolvedCoffeeId].shortName}</span>
-                {cup.espressoPerfect && <Sparkles size={13} className="gold-icon" />}
-              </>
-            ) : (
-              <span className="muted-txt">커피 없음</span>
-            )}
-          </div>
-          <span className="tray-plus">+</span>
-          <button
-            type="button"
-            className={`tray-slot clickable ${selectedBreadId ? 'filled' : ''}`}
-            onClick={() => selectedBreadIdx !== null && setSelectedBreadIdx(null)}
-            title="선택 취소"
-          >
-            {selectedBreadId ? (
-              <>
-                <BreadSvg breadId={selectedBreadId} size={22} />
-                <span>{BREAD_RECIPES[selectedBreadId].shortName}</span>
-              </>
-            ) : (
-              <span className="muted-txt">빵 선택</span>
-            )}
-          </button>
-        </div>
-      </section>
-
-      {/* Dual Workstation: Barista (Left) + Bakery Oven & Display (Right) */}
-      <section className="workstation-grid">
-        {/* Barista Coffee Station */}
-        <div className="station-panel barista-panel">
-          <div className="station-header">
-            <h3>☕ 커피 바</h3>
-            <button
-              type="button"
-              className="mini-trash-btn"
-              onClick={handleTrashCup}
-              disabled={cup.temp === null}
-              title="컵 비우기"
-            >
-              <Trash2 size={14} /> 폐기
-            </button>
-          </div>
-
-          <div className="barista-preview">
-            <CoffeeCupSvg cup={cup} size={74} />
-            <div className="cup-status-info">
-              <div className="cup-recipe-name">
-                {resolvedCoffeeId
-                  ? `${COFFEE_RECIPES[resolvedCoffeeId].name} ✓`
-                  : cup.temp === null
-                    ? '1. 컵을 고르세요'
-                    : cup.espressoState === 'none'
-                      ? '2. 에스프레소 추출'
-                      : cup.espressoState === 'pulling'
-                        ? '황금 구간에 멈추세요!'
-                        : '3. 물 / 우유 / 시럽'}
+                {readyToServe && <div className="serve-now-chip">✨ 서빙!</div>}
               </div>
-              {/* Espresso extraction gauge */}
-              <div className="espresso-gauge">
-                <div className="golden-zone" />
-                <div
-                  className={`espresso-fill ${cup.espressoPerfect ? 'perfect' : ''}`}
-                  style={{ width: `${cup.espressoProgress}%` }}
+
+              {/* Customer Character Avatar Seated at Counter */}
+              <div className="seat-avatar-ring">
+                <CustomerAvatar
+                  archetypeId={customer.archetypeId}
+                  mood={customer.mood}
+                  size={44}
                 />
+                <span className="seat-name-tag">{customer.name}</span>
               </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Low Interest Warning Pill */}
+      {interestShortfall > 0 && elapsedSec > dayDuration * 0.45 && (
+        <div className="floating-interest-warn">
+          <AlertTriangle size={14} />
+          <span>
+            오늘 이자까지 <strong>{formatWon(interestShortfall)}</strong> 부족!
+          </span>
+        </div>
+      )}
+
+      {/* Bottom Glossy 3D Mobile Action Dock */}
+      <section className="casual-bottom-dock">
+        {/* Top Dock Strip: Active Tray + Bread Display Showcase */}
+        <div className="dock-tray-strip">
+          <div className="dock-tray-pair">
+            <div className={`glossy-tray-slot ${resolvedCoffeeId ? 'filled' : ''}`}>
+              {resolvedCoffeeId ? (
+                <>
+                  <MiniCoffeeBadgeSvg coffeeId={resolvedCoffeeId} size={22} />
+                  <span>{COFFEE_RECIPES[resolvedCoffeeId].shortName}</span>
+                  {cup.espressoPerfect && <Sparkles size={12} className="gold-icon" />}
+                </>
+              ) : (
+                <span className="tray-empty-txt">☕ 커피</span>
+              )}
             </div>
-          </div>
-
-          {/* Step 1: Cup Temp */}
-          <div className="btn-row-2">
             <button
               type="button"
-              className={`action-btn hot ${cup.temp === 'hot' ? 'selected' : ''}`}
-              onClick={() => handleSelectCupTemp('hot')}
+              className={`glossy-tray-slot ${selectedBreadId ? 'filled' : ''}`}
+              onClick={() => selectedBreadIdx !== null && setSelectedBreadIdx(null)}
             >
-              🔥 HOT 컵
-            </button>
-            <button
-              type="button"
-              className={`action-btn ice ${cup.temp === 'ice' ? 'selected' : ''}`}
-              onClick={() => handleSelectCupTemp('ice')}
-            >
-              🧊 ICE 컵
+              {selectedBreadId ? (
+                <>
+                  <BreadSvg breadId={selectedBreadId} size={20} />
+                  <span>{BREAD_RECIPES[selectedBreadId].shortName}</span>
+                </>
+              ) : (
+                <span className="tray-empty-txt">🥐 빵</span>
+              )}
             </button>
           </div>
 
-          {/* Step 2: Espresso Extraction */}
-          <button
-            type="button"
-            className={`action-btn espresso-btn ${
-              cup.espressoState === 'pulling'
-                ? 'pulling'
-                : cup.espressoState === 'done'
-                  ? 'done'
-                  : ''
-            }`}
-            onClick={handleEspressoAction}
-            disabled={cup.espressoState === 'done'}
-          >
-            {cup.espressoState === 'pulling' ? (
-              <>✨ 지금 멈춤! (골든 크레마)</>
-            ) : cup.espressoState === 'done' ? (
-              <>✓ 샷 추출 완료 {cup.espressoPerfect ? '✨' : ''}</>
-            ) : (
-              <>
-                🫘 에스프레소 추출 <span className="stock-tag">{inventory.beans}</span>
-              </>
-            )}
-          </button>
-
-          {/* Step 3: Add-ins */}
-          <div className="btn-row-3">
-            <button
-              type="button"
-              className={`action-btn addin ${cup.hasWater ? 'selected' : ''}`}
-              onClick={handleAddWater}
-            >
-              💧 물
-            </button>
-            <button
-              type="button"
-              className={`action-btn addin ${cup.hasMilk ? 'selected' : ''} ${
-                inventory.milk === 0 ? 'out' : ''
-              }`}
-              onClick={handleAddMilk}
-            >
-              🥛 우유 <span className="stock-tag">{inventory.milk}</span>
-            </button>
-            <button
-              type="button"
-              className={`action-btn addin ${cup.hasSyrup ? 'selected' : ''} ${
-                inventory.syrup === 0 ? 'out' : ''
-              }`}
-              onClick={handleAddSyrup}
-            >
-              🍯 시럽 <span className="stock-tag">{inventory.syrup}</span>
-            </button>
+          <div className="dock-display-mini">
+            {Array.from({ length: MAX_DISPLAY_BREADS }).map((_, idx) => {
+              const bId = displayBreads[idx];
+              const isSelected = selectedBreadIdx === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  className={`mini-showcase-slot ${bId ? 'occupied' : ''} ${
+                    isSelected ? 'selected' : ''
+                  }`}
+                  onClick={() => bId && handleSelectDisplayBread(idx)}
+                  disabled={!bId}
+                  title={bId ? BREAD_RECIPES[bId].name : '빈 진열칸'}
+                >
+                  {bId ? <BreadSvg breadId={bId} size={22} /> : <span className="dot">·</span>}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Bakery & Oven Station */}
-        <div className="station-panel bakery-panel">
-          <div className="station-header">
-            <h3>🥐 제빵 & 진열대</h3>
-            <span className="inv-mini">
-              🌾{inventory.flour} 🧈{inventory.butter} 🍫{inventory.choco}
-            </span>
-          </div>
+        {/* Bottom Dock Dual Station Controls */}
+        <div className="dock-stations">
+          {/* Left: Barista Station */}
+          <div className="dock-card barista">
+            <div className="dock-card-head">
+              <span>☕ 커피 바</span>
+              <button
+                type="button"
+                className="dock-trash"
+                onClick={handleTrashCup}
+                disabled={cup.temp === null}
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
 
-          {/* Display Case */}
-          <div className="display-case">
-            <div className="sub-label">진열대 ({displayBreads.length}/{MAX_DISPLAY_BREADS}) · 탭해서 트레이에 담기</div>
-            <div className="display-slots">
-              {Array.from({ length: MAX_DISPLAY_BREADS }).map((_, idx) => {
-                const bId = displayBreads[idx];
-                const isSelected = selectedBreadIdx === idx;
-                return (
-                  <button
-                    key={idx}
-                    type="button"
-                    className={`display-slot ${bId ? 'occupied' : ''} ${isSelected ? 'selected' : ''}`}
-                    onClick={() => bId && handleSelectDisplayBread(idx)}
-                    disabled={!bId}
-                    title={bId ? BREAD_RECIPES[bId].name : '빈 진열칸'}
-                  >
-                    {bId ? (
-                      <>
-                        <BreadSvg breadId={bId} size={28} />
-                        <span className="slot-mini-name">{BREAD_RECIPES[bId].shortName}</span>
-                      </>
-                    ) : (
-                      <span className="empty-dot">·</span>
-                    )}
-                  </button>
-                );
-              })}
+            <div className="espresso-gauge compact">
+              <div className="golden-zone" />
+              <div
+                className={`espresso-fill ${cup.espressoPerfect ? 'perfect' : ''}`}
+                style={{ width: `${cup.espressoProgress}%` }}
+              />
+            </div>
+
+            <div className="dock-row-2">
+              <button
+                type="button"
+                className={`glossy-btn sm warm ${cup.temp === 'hot' ? 'active' : ''}`}
+                onClick={() => handleSelectCupTemp('hot')}
+              >
+                🔥 HOT
+              </button>
+              <button
+                type="button"
+                className={`glossy-btn sm ice ${cup.temp === 'ice' ? 'active' : ''}`}
+                onClick={() => handleSelectCupTemp('ice')}
+              >
+                🧊 ICE
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={`glossy-btn full espresso ${
+                cup.espressoState === 'pulling'
+                  ? 'pulling'
+                  : cup.espressoState === 'done'
+                    ? 'done'
+                    : ''
+              }`}
+              onClick={handleEspressoAction}
+              disabled={cup.espressoState === 'done'}
+            >
+              {cup.espressoState === 'pulling'
+                ? '✨ 지금 멈춤!'
+                : cup.espressoState === 'done'
+                  ? `✓ 추출완료${cup.espressoPerfect ? '✨' : ''}`
+                  : `🫘 샷 추출 (${inventory.beans})`}
+            </button>
+
+            <div className="dock-row-3">
+              <button
+                type="button"
+                className={`glossy-btn xs cream ${cup.hasWater ? 'active' : ''}`}
+                onClick={handleAddWater}
+              >
+                💧물
+              </button>
+              <button
+                type="button"
+                className={`glossy-btn xs cream ${cup.hasMilk ? 'active' : ''} ${
+                  inventory.milk === 0 ? 'out' : ''
+                }`}
+                onClick={handleAddMilk}
+              >
+                🥛{inventory.milk}
+              </button>
+              <button
+                type="button"
+                className={`glossy-btn xs cream ${cup.hasSyrup ? 'active' : ''} ${
+                  inventory.syrup === 0 ? 'out' : ''
+                }`}
+                onClick={handleAddSyrup}
+              >
+                🍯{inventory.syrup}
+              </button>
             </div>
           </div>
 
-          {/* Live Oven Slots */}
-          <div className="oven-section">
-            <div className="sub-label">
-              <Flame size={13} /> 실시간 오븐 ({ovenCount}구) · 완성되면 바로 꺼내세요!
+          {/* Right: Bakery & Live Oven */}
+          <div className="dock-card bakery">
+            <div className="dock-card-head">
+              <span>🥐 오븐 ({ovenCount}구)</span>
+              <span className="dock-inv-mini">
+                🌾{inventory.flour} 🧈{inventory.butter} 🍫{inventory.choco}
+              </span>
             </div>
-            <div className={`oven-grid slots-${ovenCount}`}>
+
+            <div className={`dock-oven-row slots-${ovenCount}`}>
               {ovens.map((slot) => {
                 const burnRatio =
                   slot.status === 'ready'
@@ -900,23 +959,22 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
                   <button
                     key={slot.id}
                     type="button"
-                    className={`oven-slot ${slot.status}`}
+                    className={`dock-oven-slot ${slot.status}`}
                     onClick={() => handleOvenSlotTap(slot.id)}
                   >
-                    {slot.status === 'empty' && <span className="oven-empty">빈 오븐</span>}
+                    {slot.status === 'empty' && <span className="oven-empty-txt">빈칸</span>}
                     {slot.status === 'baking' && slot.breadId && (
                       <>
-                        <BreadSvg breadId={slot.breadId} size={26} />
+                        <BreadSvg breadId={slot.breadId} size={20} />
                         <div className="oven-bar">
                           <div className="oven-bar-fill" style={{ width: `${slot.progress}%` }} />
                         </div>
-                        <small>{Math.round(slot.progress)}%</small>
                       </>
                     )}
                     {slot.status === 'ready' && slot.breadId && (
                       <>
-                        <BreadSvg breadId={slot.breadId} size={28} />
-                        <strong className="oven-ready-txt">🔔 꺼내기!</strong>
+                        <BreadSvg breadId={slot.breadId} size={22} />
+                        <span className="oven-pull-txt">🔔꺼내!</span>
                         <div className="oven-bar burn-bar">
                           <div className="oven-bar-fill burn" style={{ width: `${burnRatio}%` }} />
                         </div>
@@ -924,57 +982,47 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
                     )}
                     {slot.status === 'burnt' && slot.breadId && (
                       <>
-                        <BreadSvg breadId={slot.breadId} burnt size={26} />
-                        <strong className="oven-burnt-txt">🔥 탄 빵 버리기</strong>
+                        <BreadSvg breadId={slot.breadId} burnt size={20} />
+                        <span className="oven-burn-txt">폐기</span>
                       </>
                     )}
                   </button>
                 );
               })}
             </div>
-          </div>
 
-          {/* Start Baking Dough Buttons */}
-          <div className="dough-row">
-            {BREAD_LIST.map((bread) => {
-              const canBake = hasIngredients(inventory, bread.ingredients);
-              return (
-                <button
-                  key={bread.id}
-                  type="button"
-                  className={`dough-btn ${!canBake ? 'out' : ''}`}
-                  onClick={() => handleStartBake(bread.id)}
-                >
-                  <BreadSvg breadId={bread.id} size={24} />
-                  <span>{bread.shortName}</span>
-                  <small>
-                    {bread.id === 'choco_muffin' ? '🌾1 🍫1' : '🌾1 🧈1'}
-                  </small>
-                </button>
-              );
-            })}
+            <div className="dock-row-3 dough">
+              {BREAD_LIST.map((bread) => {
+                const canBake = hasIngredients(inventory, bread.ingredients);
+                return (
+                  <button
+                    key={bread.id}
+                    type="button"
+                    className={`glossy-btn xs dough-btn-3d ${!canBake ? 'out' : ''}`}
+                    onClick={() => handleStartBake(bread.id)}
+                  >
+                    <BreadSvg breadId={bread.id} size={20} />
+                    <span>{bread.shortName}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Low interest warning banner */}
-      {interestShortfall > 0 && elapsedSec > dayDuration * 0.45 && (
-        <div className="interest-alert-strip">
-          <AlertTriangle size={15} />
-          <span>
-            마감까지 <strong>{formatWon(interestShortfall)}</strong> 더 벌어야 오늘 대출 이자를 낼 수 있어요!
-          </span>
-        </div>
-      )}
-
-      {/* Pause Overlay */}
+      {/* Pause Modal */}
       {paused && (
         <div className="modal-backdrop">
-          <div className="modal-card compact">
+          <div className="glossy-modal compact">
             <h2>☕ 잠시 쉬는 중</h2>
             <p>DAY {game.day} 영업이 일시정지되었습니다.</p>
-            <button type="button" className="primary-btn" onClick={() => setPaused(false)}>
-              영업 재개하기
+            <button
+              type="button"
+              className="glossy-cta teal full"
+              onClick={() => setPaused(false)}
+            >
+              영업 계속하기
             </button>
           </div>
         </div>
@@ -983,10 +1031,14 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       {/* Recipe Book Modal */}
       {showRecipes && (
         <div className="modal-backdrop" onClick={() => setShowRecipes(false)}>
-          <div className="modal-card recipe-modal" onClick={(e) => e.stopPropagation()}>
+          <div className="glossy-modal recipe-modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>📖 카페 레시피 북</h2>
-              <button type="button" className="close-btn" onClick={() => setShowRecipes(false)}>
+              <button
+                type="button"
+                className="glossy-btn xs cream"
+                onClick={() => setShowRecipes(false)}
+              >
                 닫기
               </button>
             </div>

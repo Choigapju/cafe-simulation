@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateDailyInterest,
   createNewGame,
+  getCafeRenovationStage,
   purchaseSupplies,
   purchaseUpgrade,
   repayDebt,
@@ -135,5 +136,16 @@ describe('cafe economy & loan rules', () => {
     const upgraded = purchaseUpgrade(state, 'ovenLevel');
     expect(upgraded.upgrades.ovenLevel).toBe(2);
     expect(upgraded.cash).toBe(50_000);
+  });
+
+  it('progresses visual cafe renovation stages as debt is repaid', () => {
+    const start = createNewGame('speed'); // initialDebt 1,000,000
+    expect(getCafeRenovationStage(start).stage).toBe(1);
+
+    const mid = { ...start, debt: 600_000 }; // 40% repaid
+    expect(getCafeRenovationStage(mid).stage).toBe(2);
+
+    const luxury = { ...start, debt: 200_000 }; // 80% repaid
+    expect(getCafeRenovationStage(luxury).stage).toBe(3);
   });
 });

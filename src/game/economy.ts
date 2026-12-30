@@ -308,3 +308,58 @@ export function getInteriorTipBonus(level: number): number {
 export function formatWon(amount: number): string {
   return `₩${Math.round(amount).toLocaleString('ko-KR')}`;
 }
+
+export function formatWonCompact(amount: number): string {
+  const abs = Math.abs(amount);
+  if (abs >= 1_000_000) {
+    const man = Math.round(amount / 10_000);
+    return `${man.toLocaleString('ko-KR')}만`;
+  }
+  if (abs >= 10_000) {
+    const man = amount / 10_000;
+    return `${Number.isInteger(man) ? man : man.toFixed(1)}만`;
+  }
+  return `${Math.round(amount).toLocaleString('ko-KR')}`;
+}
+
+export function getCafeRenovationStage(state: GameState): {
+  stage: 1 | 2 | 3;
+  label: string;
+  imageUrl: string;
+  repaidPct: number;
+} {
+  const repaidPct = Math.max(
+    0,
+    Math.min(100, Math.round(((state.initialDebt - state.debt) / state.initialDebt) * 100)),
+  );
+
+  if (state.debt <= 0 || repaidPct >= 75 || state.upgrades.interiorLevel >= 3) {
+    return {
+      stage: 3,
+      label: '핫플 베이커리',
+      imageUrl: './assets/cafe-stage-3.jpg',
+      repaidPct,
+    };
+  }
+
+  if (
+    repaidPct >= 35 ||
+    state.upgrades.interiorLevel >= 2 ||
+    (state.upgrades.espressoLevel >= 2 && state.upgrades.ovenLevel >= 2)
+  ) {
+    return {
+      stage: 2,
+      label: '리모델링 카페',
+      imageUrl: './assets/cafe-stage-2.jpg',
+      repaidPct,
+    };
+  }
+
+  return {
+    stage: 1,
+    label: '창업 초기 매장',
+    imageUrl: './assets/cafe-stage-1.jpg',
+    repaidPct,
+  };
+}
+
