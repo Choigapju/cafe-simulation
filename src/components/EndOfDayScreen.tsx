@@ -383,8 +383,9 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
               </div>
 
               <p className="hint-txt">
-                알바생을 고용하면 <strong>자동 제빵·커피·서빙</strong>으로 회전율이 빨라지고,
-                지나가던 손님이 훨씬 많이 방문해 매출이 크게 증가합니다!
+                ✨ <strong>알바 1명 이상 출근 시</strong> 준비된 메뉴와 빵 단독 주문이{' '}
+                <strong>먼저 온 손님 순서(선착순)로 자동 서빙</strong>되며, 제빵 알바는 손님
+                주문에 맞춰 필요한 빵만 구워 재료 손실이 없습니다!
               </p>
 
               <div className="upgrade-list">

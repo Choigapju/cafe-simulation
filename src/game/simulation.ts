@@ -1,5 +1,6 @@
-import { BREAD_RECIPES, MAX_DISPLAY_BREADS } from './constants';
-import { BreadId, OvenSlot } from './types';
+import { BREAD_RECIPES, COFFEE_RECIPES, MAX_DISPLAY_BREADS } from './constants';
+import { hasIngredients } from './economy';
+import { BreadId, CoffeeId, CustomerOrder, Inventory, OvenSlot } from './types';
 
 export interface OvenTickResult {
   nextOvens: OvenSlot[];
@@ -81,4 +82,111 @@ export function stepOvensTick(
   });
 
   return { nextOvens, pulledBreads, dingCount, burntCount };
+}
+
+/**
+ * Order-driven Auto-Baker selector:
+ * Only bakes breads that are actively ordered by seated customers (FIFO order)
+ * and not already covered by breads in the display case or currently baking/ready in ovens.
+ * Never bakes random breads when no matching customer order exists -> zero wasted ingredients!
+ */
+export function pickBreadForAutoBaker(
+  customers: CustomerOrder[],
+  displayBreads: BreadId[],
+  ovens: OvenSlot[],
+  inventory: Inventory,
+): BreadId | null {
+  const fifoCustomers = [...customers].sort((a, b) => a.arrivalOrder - b.arrivalOrder);
+
+  // Track available supply per bread type (already displayed + currently baking/ready in ovens)
+  const supply: Record<BreadId, number> = {
+    croissant: 0,
+    salt_bread: 0,
+    choco_muffin: 0,
+  };
+
+  for (const b of displayBreads) {
+    supply[b] += 1;
+  }
+  for (const o of ovens) {
+    if (o.breadId && (o.status === 'baking' || o.status === 'ready')) {
+      supply[o.breadId] += 1;
+    }
+  }
+
+  for (const customer of fifoCustomers) {
+    if (!customer.breadId) continue;
+    const bId = customer.breadId;
+    if (supply[bId] > 0) {
+      // This customer's bread demand is already covered by existing supply
+      supply[bId] -= 1;
+      continue;
+    }
+    if (hasIngredients(inventory, BREAD_RECIPES[bId].ingredients)) {
+      return bId;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * FIFO auto-serve selector when at least 1 staff member is active:
+ * Finds the earliest-arrived customer whose full order is ready right now
+ * using ready display breads and/or the player's finished coffee cup.
+ */
+export function findNextAutoServeCandidate(
+  customers: CustomerOrder[],
+  resolvedCoffeeId: CoffeeId | null,
+  displayBreads: BreadId[],
+): { customer: CustomerOrder; usesPlayerCoffee: boolean; breadDisplayIdx: number | null } | null {
+  const fifoCustomers = [...customers].sort((a, b) => a.arrivalOrder - b.arrivalOrder);
+
+  for (const customer of fifoCustomers) {
+    const needsCoffee = customer.coffeeId !== null;
+    const needsBread = customer.breadId !== null;
+    if (!needsCoffee && !needsBread) continue;
+
+    if (needsCoffee && resolvedCoffeeId !== customer.coffeeId) {
+      continue;
+    }
+
+    let breadDisplayIdx: number | null = null;
+    if (needsBread && customer.breadId) {
+      const idx = displayBreads.indexOf(customer.breadId);
+      if (idx === -1) continue;
+      breadDisplayIdx = idx;
+    }
+
+    return {
+      customer,
+      usesPlayerCoffee: needsCoffee,
+      breadDisplayIdx,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * FIFO auto-barista selector (현우):
+ * Finds the earliest-arrived customer needing coffee whose coffee ingredients
+ * (and display bread if a combo order) are currently available.
+ */
+export function findNextBaristaTarget(
+  customers: CustomerOrder[],
+  displayBreads: BreadId[],
+  inventory: Inventory,
+): CustomerOrder | null {
+  const fifoCustomers = [...customers].sort((a, b) => a.arrivalOrder - b.arrivalOrder);
+
+  for (const customer of fifoCustomers) {
+    if (!customer.coffeeId) continue;
+    const coffeeOk = hasIngredients(inventory, COFFEE_RECIPES[customer.coffeeId].ingredients);
+    if (!coffeeOk) continue;
+    if (customer.breadId && !displayBreads.includes(customer.breadId)) continue;
+    return customer;
+  }
+
+  return null;
 }

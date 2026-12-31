@@ -15,8 +15,13 @@ import {
   settleDayEnd,
   toggleStaffShift,
 } from './economy';
-import { CupBuilderState, GameState, OvenSlot } from './types';
-import { stepOvensTick } from './simulation';
+import { CupBuilderState, CustomerOrder, GameState, OvenSlot } from './types';
+import {
+  findNextAutoServeCandidate,
+  findNextBaristaTarget,
+  pickBreadForAutoBaker,
+  stepOvensTick,
+} from './simulation';
 
 describe('cafe economy, loan & staff automation rules', () => {
   it('calculates rounded daily interest and zero interest when debt is paid off', () => {
@@ -228,5 +233,101 @@ describe('cafe economy, loan & staff automation rules', () => {
     expect(fullRes.pulledBreads).toEqual([]);
     expect(fullRes.nextOvens[0].status).toBe('ready');
     expect(fullRes.nextOvens[0].breadId).toBe('croissant');
+  });
+
+  it('order-driven auto-baker never wastes ingredients when no bread is ordered, and matches exact demand', () => {
+    const inv = createNewGame('standard').inventory;
+    const emptyOvens: OvenSlot[] = [
+      { id: 0, breadId: null, status: 'empty', progress: 0, readyElapsed: 0, burnGrace: 9 },
+      { id: 1, breadId: null, status: 'empty', progress: 0, readyElapsed: 0, burnGrace: 9 },
+    ];
+
+    const coffeeOnlyCustomer: CustomerOrder = {
+      id: 'c1',
+      arrivalOrder: 1,
+      slotIndex: 0,
+      archetypeId: 'office',
+      name: '김대리',
+      dialogue: '',
+      coffeeId: 'ice_americano',
+      breadId: null,
+      patience: 90,
+      maxPatienceSec: 32,
+      mood: 'happy',
+    };
+
+    // No bread ordered -> returns null (zero waste!)
+    expect(pickBreadForAutoBaker([], [], emptyOvens, inv)).toBeNull();
+    expect(pickBreadForAutoBaker([coffeeOnlyCustomer], [], emptyOvens, inv)).toBeNull();
+
+    // Two customers order breads: arrivalOrder 2 wants salt_bread, arrivalOrder 3 wants croissant
+    const cust2: CustomerOrder = { ...coffeeOnlyCustomer, id: 'c2', arrivalOrder: 2, breadId: 'salt_bread', coffeeId: null };
+    const cust3: CustomerOrder = { ...coffeeOnlyCustomer, id: 'c3', arrivalOrder: 3, breadId: 'croissant' };
+
+    // Picks earliest-arrived unfulfilled bread first (salt_bread)
+    expect(pickBreadForAutoBaker([cust3, cust2], [], emptyOvens, inv)).toBe('salt_bread');
+
+    // Once salt_bread is already baking in oven 0, picks croissant for cust3
+    const oneBaking: OvenSlot[] = [
+      { ...emptyOvens[0], breadId: 'salt_bread', status: 'baking', progress: 30 },
+      emptyOvens[1],
+    ];
+    expect(pickBreadForAutoBaker([cust3, cust2], [], oneBaking, inv)).toBe('croissant');
+
+    // Once both are covered (1 baking + 1 displayed), returns null -> no extra waste!
+    expect(pickBreadForAutoBaker([cust3, cust2], ['croissant'], oneBaking, inv)).toBeNull();
+  });
+
+  it('auto-serves customers in strict FIFO arrival order for both bread-only and coffee/combo orders', () => {
+    const inv = createNewGame('standard').inventory;
+    const baseCustomer: CustomerOrder = {
+      id: 'c1',
+      arrivalOrder: 1,
+      slotIndex: 0,
+      archetypeId: 'office',
+      name: '손님1',
+      dialogue: '',
+      coffeeId: null,
+      breadId: 'croissant',
+      patience: 80,
+      maxPatienceSec: 32,
+      mood: 'happy',
+    };
+
+    const earlierBread: CustomerOrder = { ...baseCustomer, id: 'c_early', arrivalOrder: 5, patience: 95 };
+    const laterBread: CustomerOrder = { ...baseCustomer, id: 'c_late', arrivalOrder: 8, patience: 30 };
+
+    // Even though laterBread has lower patience, FIFO picks earlierBread first!
+    const breadServe = findNextAutoServeCandidate([laterBread, earlierBread], null, ['croissant']);
+    expect(breadServe?.customer.id).toBe('c_early');
+    expect(breadServe?.usesPlayerCoffee).toBe(false);
+    expect(breadServe?.breadDisplayIdx).toBe(0);
+
+    // Coffee + bread combo ready from player cup + display -> serves earliest matching customer
+    const earlyCombo: CustomerOrder = {
+      ...baseCustomer,
+      id: 'c_combo_early',
+      arrivalOrder: 10,
+      coffeeId: 'ice_americano',
+      breadId: 'salt_bread',
+    };
+    const lateCombo: CustomerOrder = {
+      ...earlyCombo,
+      id: 'c_combo_late',
+      arrivalOrder: 12,
+    };
+
+    const comboServe = findNextAutoServeCandidate(
+      [lateCombo, earlyCombo],
+      'ice_americano',
+      ['salt_bread'],
+    );
+    expect(comboServe?.customer.id).toBe('c_combo_early');
+    expect(comboServe?.usesPlayerCoffee).toBe(true);
+    expect(comboServe?.breadDisplayIdx).toBe(0);
+
+    // Auto-barista (현우) also strictly picks earliest-arrived fulfillable coffee customer
+    const baristaTarget = findNextBaristaTarget([lateCombo, earlyCombo], ['salt_bread'], inv);
+    expect(baristaTarget?.id).toBe('c_combo_early');
   });
 });

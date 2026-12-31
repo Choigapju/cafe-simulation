@@ -97,6 +97,7 @@ export interface ServingTray {
 
 export interface CustomerOrder {
   id: string;
+  arrivalOrder: number;
   slotIndex: number;
   archetypeId: string;
   name: string;

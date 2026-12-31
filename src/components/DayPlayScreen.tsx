@@ -44,7 +44,12 @@ import {
   resolveCupRecipe,
 } from '../game/economy';
 import { generateCustomerOrder } from '../game/customers';
-import { stepOvensTick } from '../game/simulation';
+import {
+  findNextAutoServeCandidate,
+  findNextBaristaTarget,
+  pickBreadForAutoBaker,
+  stepOvensTick,
+} from '../game/simulation';
 import { sound } from '../game/sound';
 import {
   BreadId,
@@ -174,18 +179,20 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const customersRef = useRef(customers);
   const displayRef = useRef(displayBreads);
   const ovensRef = useRef(ovens);
+  const cupRef = useRef(cup);
   const comboRef = useRef(combo);
   cashRef.current = cash;
   invRef.current = inventory;
   customersRef.current = customers;
   displayRef.current = displayBreads;
   ovensRef.current = ovens;
+  cupRef.current = cup;
   comboRef.current = combo;
 
   // Staff timers
-  const bakerCooldownRef = useRef(0.8);
+  const bakerCooldownRef = useRef(0.5);
   const baristaElapsedRef = useRef(0);
-  const promoterCooldownRef = useRef(1.2);
+  const autoServeCooldownRef = useRef(0.45);
 
   const pushToast = useCallback(
     (text: string, kind: FloatingToast['kind'], subtext?: string) => {
@@ -219,8 +226,8 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       getBakeSpeedMultiplier(game.upgrades.ovenLevel) * (bakerLevel >= 2 ? 1.18 : 1);
     const burnBonus = getBurnGraceBonus(game.upgrades.ovenLevel);
     const baristaCycleSec = baristaLevel >= 2 ? 3.5 : 5.5;
-    const bakerCycleSec = bakerLevel >= 2 ? 0.9 : 1.5;
-    const promoterCycleSec = promoterLevel >= 2 ? 1.0 : 1.8;
+    const bakerCycleSec = bakerLevel >= 2 ? 0.6 : 1.0;
+    const autoServeCycleSec = promoterLevel >= 2 ? 0.3 : promoterLevel === 1 ? 0.45 : 0.6;
 
     const interval = window.setInterval(() => {
       const dt = 0.1;
@@ -234,17 +241,18 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         return;
       }
 
-      // 2. Player espresso extraction
-      setCup((prev) => {
-        if (prev.espressoState !== 'pulling') return prev;
+      // 2. Player espresso extraction (synced with cupRef)
+      if (cupRef.current.espressoState === 'pulling') {
         const step = (100 / espressoMs) * 100;
-        const nextProgress = prev.espressoProgress + step;
-        if (nextProgress >= 100) {
-          sound.playTap();
-          return { ...prev, espressoState: 'done', espressoProgress: 100 };
-        }
-        return { ...prev, espressoProgress: nextProgress };
-      });
+        const nextProgress = cupRef.current.espressoProgress + step;
+        const nextCup: CupBuilderState =
+          nextProgress >= 100
+            ? { ...cupRef.current, espressoState: 'done', espressoProgress: 100 }
+            : { ...cupRef.current, espressoProgress: nextProgress };
+        if (nextProgress >= 100) sound.playTap();
+        cupRef.current = nextCup;
+        setCup(nextCup);
+      }
 
       // 3. Ovens baking, burning, and Auto-Baker pulling finished bread synchronously!
       const ovenTick = stepOvensTick(ovensRef.current, displayRef.current.length, {
@@ -275,7 +283,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         sound.playPerfect();
       }
 
-      // 4. Auto-Baker (민지) loads dough into empty ovens automatically
+      // 4. Order-driven Auto-Baker (민지): ONLY bakes bread matching waiting customer orders!
       if (bakerLevel > 0) {
         bakerCooldownRef.current -= dt;
         if (bakerCooldownRef.current <= 0) {
@@ -286,25 +294,12 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
           ).length;
 
           if (emptySlot && displayRef.current.length + bakingCount < MAX_DISPLAY_BREADS) {
-            const wantedBread = customersRef.current
-              .map((c) => c.breadId)
-              .find(
-                (bId): bId is BreadId =>
-                  bId !== null &&
-                  !displayRef.current.includes(bId) &&
-                  !latestOvens.some((o) => o.breadId === bId) &&
-                  hasIngredients(invRef.current, BREAD_RECIPES[bId].ingredients),
-              );
-
-            const fallbackBread = [...BREAD_LIST]
-              .sort(
-                (a, b) =>
-                  displayRef.current.filter((x) => x === a.id).length -
-                  displayRef.current.filter((x) => x === b.id).length,
-              )
-              .find((b) => hasIngredients(invRef.current, b.ingredients))?.id;
-
-            const chosen = wantedBread ?? fallbackBread;
+            const chosen = pickBreadForAutoBaker(
+              customersRef.current,
+              displayRef.current,
+              latestOvens,
+              invRef.current,
+            );
             if (chosen) {
               const nextInv = consumeIngredients(invRef.current, BREAD_RECIPES[chosen].ingredients);
               invRef.current = nextInv;
@@ -327,7 +322,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         }
       }
 
-      // 5. Auto-Barista (현우) brews coffee and auto-serves waiting customers
+      // 5. Auto-Barista (현우): brews coffee and auto-serves earliest-arrived matching customer (FIFO)
       if (baristaLevel > 0) {
         const hasCoffeeCustomer = customersRef.current.some((c) => c.coffeeId !== null);
         if (hasCoffeeCustomer) {
@@ -338,20 +333,11 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             baristaElapsedRef.current = 0;
             setBaristaProgress(0);
 
-            // Find most urgent customer whose coffee (+ optional bread in display) can be served
-            const sorted = [...customersRef.current].sort((a, b) => a.patience - b.patience);
-            const target = sorted.find((c) => {
-              if (!c.coffeeId) return false;
-              const coffeeOk = hasIngredients(
-                invRef.current,
-                COFFEE_RECIPES[c.coffeeId].ingredients,
-              );
-              if (!coffeeOk) return false;
-              if (c.breadId) {
-                return displayRef.current.includes(c.breadId);
-              }
-              return true;
-            });
+            const target = findNextBaristaTarget(
+              customersRef.current,
+              displayRef.current,
+              invRef.current,
+            );
 
             if (target && target.coffeeId) {
               const nextInv = consumeIngredients(
@@ -401,7 +387,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               pushToast(
                 `${STAFF_DEFS.barista.emoji} 현우 +${formatWon(totalEarned)}`,
                 'cash',
-                goldenRoll ? '✨ 알바 골든 크레마!' : '자동 서빙 완료',
+                goldenRoll ? '✨ 알바 골든 크레마!' : '선착순 자동 서빙',
               );
 
               const remaining = customersRef.current.filter((c) => c.id !== target.id);
@@ -415,56 +401,89 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         }
       }
 
-      // 6. Promoter / Hall Manager (소라) auto-serves bread-only customers from display
-      if (promoterLevel > 0) {
-        promoterCooldownRef.current -= dt;
-        if (promoterCooldownRef.current <= 0) {
-          promoterCooldownRef.current = promoterCycleSec;
-          const sorted = [...customersRef.current].sort((a, b) => a.patience - b.patience);
-          const breadTarget = sorted.find(
-            (c) => c.coffeeId === null && c.breadId !== null && displayRef.current.includes(c.breadId),
+      // 6. Universal FIFO Auto-Serving whenever >= 1 active staff member is on shift!
+      // Serves bread-only orders AND any ready coffee/combo orders in strict arrival order.
+      if (activeStaffCount > 0) {
+        autoServeCooldownRef.current -= dt;
+        if (autoServeCooldownRef.current <= 0) {
+          autoServeCooldownRef.current = autoServeCycleSec;
+          const readyCoffeeId = resolveCupRecipe(cupRef.current);
+          const candidate = findNextAutoServeCandidate(
+            customersRef.current,
+            readyCoffeeId,
+            displayRef.current,
           );
 
-          if (breadTarget && breadTarget.breadId) {
-            const bIdx = displayRef.current.indexOf(breadTarget.breadId);
-            if (bIdx !== -1) {
-              const nextDisp = displayRef.current.filter((_, i) => i !== bIdx);
+          if (candidate) {
+            const { customer: target, usesPlayerCoffee, breadDisplayIdx } = candidate;
+            const usedGolden = usesPlayerCoffee && cupRef.current.espressoPerfect;
+
+            if (usesPlayerCoffee) {
+              cupRef.current = EMPTY_CUP;
+              setCup(EMPTY_CUP);
+            }
+
+            if (breadDisplayIdx !== null) {
+              const nextDisp = displayRef.current.filter((_, i) => i !== breadDisplayIdx);
               displayRef.current = nextDisp;
               setDisplayBreads(nextDisp);
               setSelectedBreadIdx((prev) =>
-                prev === null ? null : prev === bIdx ? null : prev > bIdx ? prev - 1 : prev,
+                prev === null
+                  ? null
+                  : prev === breadDisplayIdx
+                    ? null
+                    : prev > breadDisplayIdx
+                      ? prev - 1
+                      : prev,
               );
-
-              const breadPrice = BREAD_RECIPES[breadTarget.breadId].price;
-              const tip =
-                getInteriorTipBonus(game.upgrades.interiorLevel) +
-                getPromoterTipBonus(game.staff) +
-                (breadTarget.patience >= 60 ? 400 : 0);
-
-              const nextCombo = comboRef.current + 1;
-              comboRef.current = nextCombo;
-              setCombo(nextCombo);
-
-              const totalEarned = breadPrice + tip;
-              statsRef.current.bakeryRevenue += breadPrice;
-              statsRef.current.tips += tip;
-              statsRef.current.servedCount += 1;
-              statsRef.current.autoServedCount += 1;
-              statsRef.current.maxCombo = Math.max(statsRef.current.maxCombo, nextCombo);
-
-              cashRef.current += totalEarned;
-              setCash(cashRef.current);
-              sound.playCash();
-              pushToast(
-                `${STAFF_DEFS.promoter.emoji} 소라 +${formatWon(totalEarned)}`,
-                'cash',
-                '빵 자동 서빙!',
-              );
-
-              const remaining = customersRef.current.filter((c) => c.id !== breadTarget.id);
-              customersRef.current = remaining;
-              setCustomers(remaining);
             }
+
+            const coffeePrice = target.coffeeId ? COFFEE_RECIPES[target.coffeeId].price : 0;
+            const breadPrice = target.breadId ? BREAD_RECIPES[target.breadId].price : 0;
+
+            let tip =
+              getInteriorTipBonus(game.upgrades.interiorLevel) +
+              getPromoterTipBonus(game.staff);
+            if (target.patience >= 65) tip += 500;
+            if (usedGolden) tip += getGoldenTipBonus(game.upgrades.espressoLevel);
+            if (target.coffeeId && target.breadId) tip += 500;
+
+            const nextCombo = comboRef.current + 1;
+            if (nextCombo >= 3) {
+              tip += Math.min(1_800, (nextCombo - 2) * 350);
+            }
+            comboRef.current = nextCombo;
+            setCombo(nextCombo);
+
+            const totalEarned = coffeePrice + breadPrice + tip;
+            statsRef.current.coffeeRevenue += coffeePrice;
+            statsRef.current.bakeryRevenue += breadPrice;
+            statsRef.current.tips += tip;
+            statsRef.current.servedCount += 1;
+            statsRef.current.autoServedCount += 1;
+            statsRef.current.maxCombo = Math.max(statsRef.current.maxCombo, nextCombo);
+
+            cashRef.current += totalEarned;
+            setCash(cashRef.current);
+            sound.playCash();
+
+            const serverDef = promoterActive
+              ? STAFF_DEFS.promoter
+              : !usesPlayerCoffee && bakerActive
+                ? STAFF_DEFS.baker
+                : baristaActive
+                  ? STAFF_DEFS.barista
+                  : STAFF_DEFS.baker;
+
+            pushToast(
+              `${serverDef.emoji} ${serverDef.name} +${formatWon(totalEarned)}`,
+              'cash',
+              tip > 0 ? `선착순 자동 서빙 · 팁 +${formatWon(tip)}` : '선착순 자동 서빙',
+            );
+
+            const remaining = customersRef.current.filter((c) => c.id !== target.id);
+            customersRef.current = remaining;
+            setCustomers(remaining);
           }
         }
       }
@@ -526,7 +545,10 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
 
     return () => window.clearInterval(interval);
   }, [
+    activeStaffCount,
+    bakerActive,
     bakerLevel,
+    baristaActive,
     baristaLevel,
     dayDuration,
     game.day,
@@ -536,6 +558,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     game.upgrades.ovenLevel,
     maxCustomers,
     paused,
+    promoterActive,
     promoterLevel,
     pushToast,
     showRecipes,
@@ -544,113 +567,116 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   ]);
 
   // --- Player Barista actions ---
+  const updateCup = (next: CupBuilderState) => {
+    cupRef.current = next;
+    setCup(next);
+  };
+
   const handleSelectCupTemp = (temp: CupTemp) => {
     sound.playTap();
-    setCup({ ...EMPTY_CUP, temp });
+    updateCup({ ...EMPTY_CUP, temp });
   };
 
   const handleEspressoAction = () => {
-    if (!cup.temp) {
+    const cur = cupRef.current;
+    if (!cur.temp) {
       sound.playError();
       pushToast('먼저 HOT / ICE 컵을 골라주세요!', 'warn');
       return;
     }
 
-    if (cup.espressoState === 'none') {
-      if (!hasIngredients(inventory, { beans: 1 })) {
+    if (cur.espressoState === 'none') {
+      if (!hasIngredients(invRef.current, { beans: 1 })) {
         sound.playError();
         pushToast('원두가 부족해요!', 'warn');
         return;
       }
-      setInventory((inv) => {
-        const next = consumeIngredients(inv, { beans: 1 });
-        invRef.current = next;
-        return next;
-      });
+      const nextInv = consumeIngredients(invRef.current, { beans: 1 });
+      invRef.current = nextInv;
+      setInventory(nextInv);
       sound.playEspressoStart();
-      setCup((prev) => ({
-        ...prev,
+      updateCup({
+        ...cur,
         espressoState: 'pulling',
         espressoProgress: 0,
         espressoPerfect: false,
-      }));
+      });
       return;
     }
 
-    if (cup.espressoState === 'pulling') {
-      const inGoldenZone = cup.espressoProgress >= 66 && cup.espressoProgress <= 94;
+    if (cur.espressoState === 'pulling') {
+      const inGoldenZone = cur.espressoProgress >= 66 && cur.espressoProgress <= 94;
       if (inGoldenZone) {
         sound.playPerfect();
         pushToast('✨ 골든 크레마!', 'tip', '완벽 추출 보너스 적용');
       } else {
         sound.playTap();
       }
-      setCup((prev) => ({
-        ...prev,
+      updateCup({
+        ...cur,
         espressoState: 'done',
         espressoProgress: 100,
         espressoPerfect: inGoldenZone,
-      }));
+      });
     }
   };
 
   const handleAddWater = () => {
-    if (!cup.temp || cup.espressoState !== 'done') {
+    const cur = cupRef.current;
+    if (!cur.temp || cur.espressoState !== 'done') {
       sound.playError();
       pushToast('에스프레소를 먼저 추출하세요!', 'warn');
       return;
     }
-    if (cup.hasWater) return;
+    if (cur.hasWater) return;
     sound.playPour();
-    setCup((prev) => ({ ...prev, hasWater: true }));
+    updateCup({ ...cur, hasWater: true });
   };
 
   const handleAddMilk = () => {
-    if (!cup.temp || cup.espressoState !== 'done') {
+    const cur = cupRef.current;
+    if (!cur.temp || cur.espressoState !== 'done') {
       sound.playError();
       pushToast('에스프레소를 먼저 추출하세요!', 'warn');
       return;
     }
-    if (cup.hasMilk) return;
-    if (!hasIngredients(inventory, { milk: 1 })) {
+    if (cur.hasMilk) return;
+    if (!hasIngredients(invRef.current, { milk: 1 })) {
       sound.playError();
       pushToast('우유가 부족해요!', 'warn');
       return;
     }
-    setInventory((inv) => {
-      const next = consumeIngredients(inv, { milk: 1 });
-      invRef.current = next;
-      return next;
-    });
+    const nextInv = consumeIngredients(invRef.current, { milk: 1 });
+    invRef.current = nextInv;
+    setInventory(nextInv);
     sound.playPour();
-    setCup((prev) => ({ ...prev, hasMilk: true }));
+    updateCup({ ...cur, hasMilk: true });
   };
 
   const handleAddSyrup = () => {
-    if (!cup.temp || cup.espressoState !== 'done') {
+    const cur = cupRef.current;
+    if (!cur.temp || cur.espressoState !== 'done') {
       sound.playError();
       pushToast('에스프레소를 먼저 추출하세요!', 'warn');
       return;
     }
-    if (cup.hasSyrup) return;
-    if (!hasIngredients(inventory, { syrup: 1 })) {
+    if (cur.hasSyrup) return;
+    if (!hasIngredients(invRef.current, { syrup: 1 })) {
       sound.playError();
       pushToast('시럽이 부족해요!', 'warn');
       return;
     }
-    setInventory((inv) => {
-      const next = consumeIngredients(inv, { syrup: 1 });
-      invRef.current = next;
-      return next;
-    });
+    const nextInv = consumeIngredients(invRef.current, { syrup: 1 });
+    invRef.current = nextInv;
+    setInventory(nextInv);
     sound.playPour();
-    setCup((prev) => ({ ...prev, hasSyrup: true }));
+    updateCup({ ...cur, hasSyrup: true });
   };
 
   const handleTrashCup = () => {
-    if (cup.temp === null) return;
+    if (cupRef.current.temp === null) return;
     sound.playTap();
-    setCup(EMPTY_CUP);
+    updateCup(EMPTY_CUP);
   };
 
   // --- Player Bakery actions ---
@@ -801,6 +827,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     );
 
     if (customer.coffeeId) {
+      cupRef.current = EMPTY_CUP;
       setCup(EMPTY_CUP);
     }
     if (customer.breadId && selectedBreadIdx !== null) {

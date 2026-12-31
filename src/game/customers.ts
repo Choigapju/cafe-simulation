@@ -116,8 +116,10 @@ export function generateCustomerOrder(
       promoterBonus,
   );
 
+  const arrivalOrder = orderSeq++;
   return {
-    id: `cust_${orderSeq++}`,
+    id: `cust_${arrivalOrder}`,
+    arrivalOrder,
     slotIndex,
     archetypeId: archetype.id,
     name: archetype.name,
