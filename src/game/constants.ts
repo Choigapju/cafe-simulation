@@ -65,43 +65,46 @@ export const STAFF_DEFS: Record<StaffRoleId, StaffDef> = {
   baker: {
     id: 'baker',
     name: '민지',
-    roleTitle: '제빵 알바',
+    roleTitle: '제빵 알바 팀',
     emoji: '👩‍🍳',
     hireCost: 140_000,
-    upgradeCost: 240_000,
-    dailyWages: [18_000, 28_000],
-    trafficBonus: [0.22, 0.38],
+    upgradeCosts: [240_000, 420_000],
+    dailyWages: [18_000, 28_000, 42_000],
+    trafficBonus: [0.22, 0.38, 0.58],
     descriptions: [
-      '손님 주문 확인 후 필요한 빵만 자동 제빵·진열 (재료 낭비 ZERO!) + 선착순 자동 서빙 · 유입 +22%',
-      '초고속 주문 맞춤 제빵 + 오븐 효율 상승 + 선착순 자동 서빙 · 유입 +38%',
+      '주문 맞춤 자동 제빵·진열 (재료 낭비 ZERO!) + 선착순 자동 서빙 · 유입 +22%',
+      '숙련 제빵사: 오븐 속도 +18% + 고속 반죽 투입 · 유입 +38%',
+      '제빵 알바 1명 추가 고용(2인 팀)! 오븐 2칸 동시 투입 + 속도 +32% · 유입 +58%',
     ],
   },
   barista: {
     id: 'barista',
     name: '현우',
-    roleTitle: '바리스타 알바',
+    roleTitle: '바리스타 팀',
     emoji: '👨‍🍳',
     hireCost: 160_000,
-    upgradeCost: 280_000,
-    dailyWages: [22_000, 34_000],
-    trafficBonus: [0.25, 0.42],
+    upgradeCosts: [280_000, 460_000],
+    dailyWages: [22_000, 34_000, 50_000],
+    trafficBonus: [0.25, 0.42, 0.65],
     descriptions: [
-      '5.5초마다 먼저 온 손님 순서로 커피·세트 자동 제조 & 서빙 · 유입 +25%',
-      '3.5초마다 선착순 자동 서빙 + 50% 확률 골든 크레마 팁! · 유입 +42%',
+      '5.2초마다 먼저 온 손님 순서로 커피·세트 자동 제조 & 서빙 · 유입 +25%',
+      '숙련 바리스타: 3.4초마다 자동 서빙 + 50% 골든 크레마 팁 · 유입 +42%',
+      '바리스타 1명 추가 고용(2인 팀)! 2.1초마다 초고속 서빙 + 75% 골든 크레마 · 유입 +65%',
     ],
   },
   promoter: {
     id: 'promoter',
     name: '소라',
-    roleTitle: '홀 매니저 & 홍보',
+    roleTitle: '홀 & 배달 팀',
     emoji: '🛎️',
     hireCost: 150_000,
-    upgradeCost: 260_000,
-    dailyWages: [20_000, 30_000],
-    trafficBonus: [0.35, 0.55],
+    upgradeCosts: [260_000, 440_000],
+    dailyWages: [20_000, 30_000, 44_000],
+    trafficBonus: [0.35, 0.55, 0.8],
     descriptions: [
       '최대 동시 손님 4명 확장 · 선착순 고속 자동 서빙 + 팁 +₩400 · 유입 +35%',
-      '손님 4명 + 최속 자동 서빙 + 팁 +₩800 + 인내심 보너스 · 유입 +55%',
+      '숙련 매니저: 최속 자동 서빙 + 팁 +₩800 + 인내심 +25% · 유입 +55%',
+      '홀 알바 1명 추가 고용(2인 팀)! 5석 확장 + 단체 배달 자동 포장 + 팁 +₩1,200 · 유입 +80%',
     ],
   },
 };
@@ -278,50 +281,54 @@ export interface UpgradeDef {
   name: string;
   emoji: string;
   maxLevel: number;
-  prices: [number, number]; // cost for Lv2, Lv3
-  descriptions: [string, string, string];
+  prices: [number, number, number]; // cost for Lv2, Lv3, Lv4
+  descriptions: [string, string, string, string];
 }
 
 export const UPGRADE_DEFS: UpgradeDef[] = [
   {
     key: 'espressoLevel',
-    name: '에스프레소 머신',
+    name: '에스프레소 머신 증설',
     emoji: '☕',
-    maxLevel: 3,
-    prices: [180_000, 360_000],
+    maxLevel: 4,
+    prices: [180_000, 340_000, 560_000],
     descriptions: [
-      '기본 머신 (추출 2.2초)',
-      '듀얼 보일러 (추출 1.6초 · 골든 크레마 팁 +50%)',
-      '하이엔드 머신 (추출 1.2초 · 골든 크레마 팁 2배)',
+      '1구 기본 머신 (추출 2.2초)',
+      '듀얼 보일러 (추출 1.5초 · 골든 크레마 팁 +50%)',
+      '머신 1대 추가(투그룹)! 추출 1.1초 · 바리스타 알바 속도 +25%',
+      '하이엔드 3그룹 머신! 추출 0.75초 · 골든 팁 2.5배 · 바리스타 +45%',
     ],
   },
   {
     key: 'ovenLevel',
-    name: '베이커리 데크 오븐',
+    name: '베이커리 오븐 증설',
     emoji: '🥐',
-    maxLevel: 3,
-    prices: [200_000, 400_000],
+    maxLevel: 4,
+    prices: [200_000, 380_000, 620_000],
     descriptions: [
       '2구 기본 오븐 (진열대 6칸)',
-      '3구 컨벡션 오븐 (슬롯 +1 · 굽기 15% 단축)',
-      '스팀 데크 오븐 (3구 · 굽기 30% 단축 · 타기 여유 +4초)',
+      '3구 컨벡션 오븐 (+1구 추가 · 굽기 +18%)',
+      '4구 듀얼 데크 오븐 (+2구 · 진열대 8칸 확장 · 굽기 +35%)',
+      '6구 대형 아티장 오븐 (6구 풀가동 · 진열대 8칸 · 굽기 +55%)',
     ],
   },
   {
     key: 'interiorLevel',
-    name: '매장 인테리어 & BGM',
+    name: '매장 인테리어 & 좌석',
     emoji: '🪴',
-    maxLevel: 3,
-    prices: [160_000, 320_000],
+    maxLevel: 4,
+    prices: [160_000, 320_000, 520_000],
     descriptions: [
       '아담한 동네 카페 (기본 손님 인내심)',
       '감성 우드톤 (손님 인내심 +20% · 기본 팁 +₩300)',
       '핫플 베이커리 (손님 인내심 +40% · 기본 팁 +₩700)',
+      '플래그십 베이커리 (최대 좌석 +1석 · 인내심 +55% · 기본 팁 +₩1,100)',
     ],
   },
 ];
 
 export const MAX_DISPLAY_BREADS = 6;
+export const MAX_DISPLAY_BREADS_EXPANDED = 8;
 export const BASE_MAX_CUSTOMERS = 3;
-export const MAX_CUSTOMERS_WITH_PROMOTER = 4;
+export const MAX_CUSTOMERS_CAP = 5;
 export const SAVE_STORAGE_KEY = 'debt_free_bakery_cafe_v1';

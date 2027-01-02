@@ -206,10 +206,10 @@ export interface StaffDef {
   roleTitle: string;
   emoji: string;
   hireCost: number;
-  upgradeCost: number;
-  dailyWages: [number, number]; // Lv1, Lv2
-  trafficBonus: [number, number]; // e.g. 0.2 = +20% customer flow
-  descriptions: [string, string]; // Lv1, Lv2
+  upgradeCosts: [number, number]; // Lv1->Lv2, Lv2->Lv3 (additional hire!)
+  dailyWages: [number, number, number]; // Lv1, Lv2, Lv3
+  trafficBonus: [number, number, number]; // Lv1, Lv2, Lv3
+  descriptions: [string, string, string]; // Lv1, Lv2, Lv3
 }
 
 export interface LifetimeStats {

@@ -128,11 +128,21 @@ export const App: React.FC = () => {
   };
 
   const handleBuyUpgrade = (key: keyof UpgradesState) => {
-    setGame((prev) => (prev ? purchaseUpgrade(prev, key) : prev));
+    setGame((prev) => {
+      if (!prev) return prev;
+      const next = purchaseUpgrade(prev, key);
+      if (next.phase === 'bankrupt') sound.playError();
+      return next;
+    });
   };
 
   const handleHireOrUpgradeStaff = (roleId: StaffRoleId) => {
-    setGame((prev) => (prev ? hireOrUpgradeStaff(prev, roleId) : prev));
+    setGame((prev) => {
+      if (!prev) return prev;
+      const next = hireOrUpgradeStaff(prev, roleId);
+      if (next.phase === 'bankrupt') sound.playError();
+      return next;
+    });
   };
 
   const handleToggleStaffShift = (roleId: StaffRoleId) => {

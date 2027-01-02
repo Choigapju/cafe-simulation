@@ -22,9 +22,16 @@ export function stepOvensTick(
     bakeSpeed: number;
     burnBonus: number;
     bakerLevel: number;
+    maxDisplayBreads?: number;
   },
 ): OvenTickResult {
-  const { dt, bakeSpeed, burnBonus, bakerLevel } = params;
+  const {
+    dt,
+    bakeSpeed,
+    burnBonus,
+    bakerLevel,
+    maxDisplayBreads = MAX_DISPLAY_BREADS,
+  } = params;
   const pulledBreads: BreadId[] = [];
   let dingCount = 0;
   let burntCount = 0;
@@ -49,12 +56,12 @@ export function stepOvensTick(
 
     if (slot.status === 'ready' && slot.breadId) {
       const nextElapsed = slot.readyElapsed + dt;
-      const pullDelay = bakerLevel >= 2 ? 0.3 : 0.7;
+      const pullDelay = bakerLevel >= 3 ? 0.15 : bakerLevel >= 2 ? 0.3 : 0.7;
 
       if (
         bakerLevel > 0 &&
         nextElapsed >= pullDelay &&
-        currentDisplayCount + pulledBreads.length < MAX_DISPLAY_BREADS
+        currentDisplayCount + pulledBreads.length < maxDisplayBreads
       ) {
         pulledBreads.push(slot.breadId);
         return {

@@ -6,6 +6,8 @@ import {
   getCafeRenovationStage,
   getCustomerTrafficMultiplier,
   getMaxCustomers,
+  getMaxDisplayBreads,
+  getOvenSlotCount,
   hireOrUpgradeStaff,
   normalizeGameState,
   purchaseSupplies,
@@ -398,5 +400,35 @@ describe('cafe economy, loan & staff automation rules', () => {
       breadPacked: order.breadRequired,
     };
     expect(isDeliveryComplete(completed)).toBe(true);
+  });
+
+  it('allows borrowing into debt for staff hiring & equipment upgrades, and triggers bankruptcy past debtLimit', () => {
+    // Low cash (50,000), borrow remaining 150,000 to buy Lv2 oven (200,000)
+    let state = { ...createNewGame('standard'), cash: 50_000 }; // debt 3,000,000, limit 4,500,000
+    state = purchaseUpgrade(state, 'ovenLevel');
+    expect(state.upgrades.ovenLevel).toBe(2);
+    expect(state.cash).toBe(0);
+    expect(state.debt).toBe(3_150_000);
+    expect(state.phase).toBe('day_active');
+
+    // Expand oven up to Lv4 -> 6 oven slots & 8 display slots!
+    state = purchaseUpgrade(state, 'ovenLevel'); // Lv3: +380,000 -> 3,530,000
+    state = purchaseUpgrade(state, 'ovenLevel'); // Lv4: +620,000 -> 4,150,000
+    expect(getOvenSlotCount(state.upgrades.ovenLevel)).toBe(6);
+    expect(getMaxDisplayBreads(state.upgrades.ovenLevel)).toBe(8);
+
+    // Borrow to hire & expand promoter to Lv3 (5 seats!)
+    let teamState = { ...createNewGame('standard'), cash: 1_000_000 };
+    teamState = hireOrUpgradeStaff(teamState, 'promoter'); // Lv1
+    teamState = hireOrUpgradeStaff(teamState, 'promoter'); // Lv2
+    teamState = hireOrUpgradeStaff(teamState, 'promoter'); // Lv3 (2-person team)
+    expect(teamState.staff.promoter.level).toBe(3);
+    expect(getMaxCustomers(teamState.staff, teamState.upgrades.interiorLevel)).toBe(5);
+
+    // Pushing debt past debtLimit via leverage triggers debt_limit_exceeded bankruptcy
+    const risky = { ...createNewGame('speed'), cash: 0, debt: 1_550_000 }; // limit 1,600,000
+    const bankrupt = hireOrUpgradeStaff(risky, 'baker'); // +140,000 -> 1,690,000 > 1,600,000
+    expect(bankrupt.phase).toBe('bankrupt');
+    expect(bankrupt.bankruptcyReason).toBe('debt_limit_exceeded');
   });
 });

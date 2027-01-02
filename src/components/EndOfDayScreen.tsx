@@ -21,6 +21,7 @@ import {
   getCafeRenovationStage,
   getCustomerTrafficMultiplier,
   getMaxCustomers,
+  getStaffNextCost,
 } from '../game/economy';
 import { getEffectiveInterestRate } from '../game/mergeLab';
 import { sound } from '../game/sound';
@@ -185,7 +186,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
   const activeStaffCount = getActiveStaffCount(game.staff);
   const dailyWages = calculateDailyStaffWages(game.staff);
   const trafficBoostPct = Math.round((getCustomerTrafficMultiplier(game.staff) - 1) * 100);
-  const maxSeats = getMaxCustomers(game.staff);
+  const maxSeats = getMaxCustomers(game.staff, game.upgrades.interiorLevel);
 
   const cartTotal = useMemo(() => {
     return Object.entries(cart).reduce((sum, [id, packs]) => {
@@ -412,19 +413,22 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
               </div>
 
               <p className="hint-txt">
-                ✨ <strong>알바 1명 이상 출근 시</strong> 준비된 메뉴와 빵 단독 주문이{' '}
-                <strong>먼저 온 손님 순서(선착순)로 자동 서빙</strong>되며, 제빵 알바는 손님
-                주문에 맞춰 필요한 빵만 구워 재료 손실이 없습니다!
+                ✨ <strong>알바 1명 이상 출근 시</strong> 선착순 자동 서빙! 현금이 부족해도{' '}
+                <strong>부족분을 대출(빚)에 추가해 선투자</strong>할 수 있으며, Lv.3 달성 시
+                알바생이 <strong>2인 팀으로 증원</strong>됩니다.
               </p>
 
               <div className="upgrade-list">
                 {STAFF_LIST.map((def) => {
                   const member = game.staff[def.id];
                   const isHired = member.level > 0;
-                  const isMax = member.level >= 2;
-                  const cost = isHired ? def.upgradeCost : def.hireCost;
-                  const canAfford = !isMax && game.cash >= cost;
-                  const currentWage = isHired ? def.dailyWages[member.level - 1] : def.dailyWages[0];
+                  const isMax = member.level >= 3;
+                  const cost = isMax ? 0 : getStaffNextCost(def.id, member.level);
+                  const borrowNeed = Math.max(0, cost - game.cash);
+                  const wouldExceed = borrowNeed > 0 && game.debt + borrowNeed > game.debtLimit;
+                  const currentWage = isHired
+                    ? def.dailyWages[member.level - 1]
+                    : def.dailyWages[0];
 
                   return (
                     <div
@@ -437,17 +441,29 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                           <div className="upgrade-info">
                             <strong>
                               {def.name} · {def.roleTitle}
-                              {isHired && <span className="lv-pill">Lv.{member.level}</span>}
+                              {isHired && (
+                                <span className="lv-pill">
+                                  Lv.{member.level}
+                                  {member.level >= 3 ? ' (2인팀)' : ''}
+                                </span>
+                              )}
                             </strong>
                             <small>
                               {isHired ? def.descriptions[member.level - 1] : def.descriptions[0]}
                             </small>
                             {isHired && !isMax && (
-                              <div className="next-desc">Lv.2 효과: {def.descriptions[1]}</div>
+                              <div className="next-desc">
+                                Lv.{member.level + 1}: {def.descriptions[member.level]}
+                              </div>
                             )}
                             <div className="wage-line">
                               일급 {formatWon(currentWage)}/일
-                              {!isHired && ` · 고용 후 즉시 자동화 가동`}
+                              {!isMax && borrowNeed > 0 && (
+                                <span className={wouldExceed ? 'red-txt' : 'amber-txt'}>
+                                  {' '}
+                                  · {wouldExceed ? '🚨 파산 한도 초과!' : `대출 +${formatWonCompact(borrowNeed)}`}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -468,8 +484,18 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                         )}
                         <button
                           type="button"
-                          className={`glossy-btn sm ${isMax ? 'done' : isHired ? 'gold' : 'cream'}`}
-                          disabled={!canAfford}
+                          className={`glossy-btn sm ${
+                            isMax
+                              ? 'done'
+                              : wouldExceed
+                                ? 'danger-sm'
+                                : borrowNeed > 0
+                                  ? 'leverage'
+                                  : isHired
+                                    ? 'gold'
+                                    : 'cream'
+                          }`}
+                          disabled={isMax}
                           onClick={() => {
                             sound.playPerfect();
                             onHireOrUpgradeStaff(def.id);
@@ -479,10 +505,14 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                             <>
                               <CheckCircle2 size={14} /> MAX
                             </>
+                          ) : wouldExceed ? (
+                            `🚨 한도초과 (${formatWonCompact(cost)})`
+                          ) : borrowNeed > 0 ? (
+                            `💳 대출 ${isHired ? (member.level === 2 ? '추가고용' : 'Lv.2') : '고용'} ${formatWonCompact(cost)}`
                           ) : isHired ? (
-                            `숙련 Lv.2 · ${formatWon(cost)}`
+                            `${member.level === 2 ? '추가고용 Lv.3' : '숙련 Lv.2'} · ${formatWonCompact(cost)}`
                           ) : (
-                            `고용하기 · ${formatWon(cost)}`
+                            `고용하기 · ${formatWonCompact(cost)}`
                           )}
                         </button>
                       </div>
@@ -594,12 +624,18 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 </div>
               </div>
 
+              <p className="hint-txt">
+                오븐·커피 머신을 증설하면 회전율이 대폭 상승합니다! 현금이 부족하면{' '}
+                <strong>부족분을 빚에 더해 선투자</strong>할 수 있습니다.
+              </p>
+
               <div className="upgrade-list">
                 {UPGRADE_DEFS.map((u) => {
                   const lv = game.upgrades[u.key];
                   const isMax = lv >= u.maxLevel;
                   const price = isMax ? 0 : u.prices[lv - 1];
-                  const canAfford = !isMax && game.cash >= price;
+                  const borrowNeed = Math.max(0, price - game.cash);
+                  const wouldExceed = borrowNeed > 0 && game.debt + borrowNeed > game.debtLimit;
 
                   return (
                     <div key={u.key} className="upgrade-card">
@@ -611,12 +647,27 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                           </strong>
                           <small>{u.descriptions[lv - 1]}</small>
                           {!isMax && <div className="next-desc">다음: {u.descriptions[lv]}</div>}
+                          {!isMax && borrowNeed > 0 && (
+                            <div className={`wage-line ${wouldExceed ? 'red-txt' : 'amber-txt'}`}>
+                              {wouldExceed
+                                ? '🚨 파산 한도 초과 위험!'
+                                : `💳 부족분 +${formatWon(borrowNeed)} 대출로 증설`}
+                            </div>
+                          )}
                         </div>
                       </div>
                       <button
                         type="button"
-                        className={`glossy-btn sm ${isMax ? 'done' : 'gold'}`}
-                        disabled={!canAfford}
+                        className={`glossy-btn sm ${
+                          isMax
+                            ? 'done'
+                            : wouldExceed
+                              ? 'danger-sm'
+                              : borrowNeed > 0
+                                ? 'leverage'
+                                : 'gold'
+                        }`}
+                        disabled={isMax}
                         onClick={() => {
                           sound.playPerfect();
                           onBuyUpgrade(u.key);
@@ -626,8 +677,12 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                           <>
                             <CheckCircle2 size={14} /> MAX
                           </>
+                        ) : wouldExceed ? (
+                          `🚨 ${formatWonCompact(price)}`
+                        ) : borrowNeed > 0 ? (
+                          `💳 ${formatWonCompact(price)}`
                         ) : (
-                          formatWon(price)
+                          formatWonCompact(price)
                         )}
                       </button>
                     </div>

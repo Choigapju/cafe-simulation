@@ -5,7 +5,9 @@ import {
   INGREDIENTS,
   INITIAL_INVENTORY,
   INITIAL_STAFF,
-  MAX_CUSTOMERS_WITH_PROMOTER,
+  MAX_CUSTOMERS_CAP,
+  MAX_DISPLAY_BREADS,
+  MAX_DISPLAY_BREADS_EXPANDED,
   STAFF_DEFS,
   STAFF_LIST,
   UPGRADE_DEFS,
@@ -114,15 +116,26 @@ export function getCustomerTrafficMultiplier(staff: StaffState): number {
   return 1 + bonus;
 }
 
-export function getMaxCustomers(staff: StaffState): number {
-  return staff.promoter.level > 0 && staff.promoter.active
-    ? MAX_CUSTOMERS_WITH_PROMOTER
-    : BASE_MAX_CUSTOMERS;
+export function getMaxCustomers(staff: StaffState, interiorLevel = 1): number {
+  let seats = BASE_MAX_CUSTOMERS;
+  if (staff.promoter.active && staff.promoter.level >= 1) seats += 1;
+  if (staff.promoter.active && staff.promoter.level >= 3) seats += 1;
+  if (interiorLevel >= 4) seats += 1;
+  return Math.min(MAX_CUSTOMERS_CAP, seats);
 }
 
 export function getPromoterTipBonus(staff: StaffState): number {
   if (!staff.promoter.active || staff.promoter.level <= 0) return 0;
+  if (staff.promoter.level >= 3) return 1200;
   return staff.promoter.level >= 2 ? 800 : 400;
+}
+
+export function getStaffNextCost(roleId: StaffRoleId, currentLevel: number): number {
+  const def = STAFF_DEFS[roleId];
+  if (currentLevel <= 0) return def.hireCost;
+  if (currentLevel === 1) return def.upgradeCosts[0];
+  if (currentLevel === 2) return def.upgradeCosts[1];
+  return 0;
 }
 
 /**
@@ -354,7 +367,46 @@ export function repayDebt(state: GameState, requestedAmount: number): GameState 
 }
 
 /**
- * Purchase an equipment upgrade (cash only — cannot finance upgrades on emergency debt).
+ * Shared payment helper: pays from cash first, and adds any shortfall directly to debt!
+ * If resulting debt exceeds debtLimit -> triggers bankruptcy ('debt_limit_exceeded').
+ */
+function spendCashOrBorrow(
+  state: GameState,
+  cost: number,
+  applyUpdate: (base: GameState) => GameState,
+): GameState {
+  let nextCash = state.cash;
+  let nextDebt = state.debt;
+
+  if (nextCash >= cost) {
+    nextCash -= cost;
+  } else {
+    const shortfall = cost - nextCash;
+    nextCash = 0;
+    nextDebt += shortfall;
+  }
+
+  const peakDebt = Math.max(state.stats.peakDebt, nextDebt);
+  const updated = applyUpdate({
+    ...state,
+    cash: nextCash,
+    debt: nextDebt,
+    stats: { ...state.stats, peakDebt },
+  });
+
+  if (nextDebt > state.debtLimit) {
+    return {
+      ...updated,
+      phase: 'bankrupt',
+      bankruptcyReason: 'debt_limit_exceeded',
+    };
+  }
+
+  return updated;
+}
+
+/**
+ * Purchase an equipment upgrade (can borrow shortfall into debt!).
  */
 export function purchaseUpgrade(
   state: GameState,
@@ -367,43 +419,38 @@ export function purchaseUpgrade(
   if (currentLevel >= def.maxLevel) return state;
 
   const price = def.prices[currentLevel - 1];
-  if (state.cash < price) return state;
-
-  return {
-    ...state,
-    cash: state.cash - price,
+  return spendCashOrBorrow(state, price, (base) => ({
+    ...base,
     upgrades: {
-      ...state.upgrades,
+      ...base.upgrades,
       [upgradeKey]: currentLevel + 1,
     },
-  };
+  }));
 }
 
 /**
- * Hire or upgrade a part-time staff member (cash only).
+ * Hire or expand a part-time staff team up to Lv.3 (can borrow shortfall into debt!).
  */
 export function hireOrUpgradeStaff(
   state: GameState,
   roleId: StaffRoleId,
 ): GameState {
-  const def = STAFF_DEFS[roleId];
   const current = state.staff[roleId];
-  if (current.level >= 2) return state;
+  if (current.level >= 3) return state;
 
-  const cost = current.level === 0 ? def.hireCost : def.upgradeCost;
-  if (state.cash < cost) return state;
+  const cost = getStaffNextCost(roleId, current.level);
+  if (cost <= 0) return state;
 
-  return {
-    ...state,
-    cash: state.cash - cost,
+  return spendCashOrBorrow(state, cost, (base) => ({
+    ...base,
     staff: {
-      ...state.staff,
+      ...base.staff,
       [roleId]: {
         level: current.level + 1,
         active: true,
       },
     },
-  };
+  }));
 }
 
 /**
@@ -429,39 +476,59 @@ export function toggleStaffShift(
 }
 
 export function getEspressoDurationMs(level: number): number {
-  if (level >= 3) return 1200;
-  if (level === 2) return 1600;
+  if (level >= 4) return 750;
+  if (level === 3) return 1100;
+  if (level === 2) return 1500;
   return 2200;
 }
 
+export function getBaristaMachineSpeedMultiplier(espressoLevel: number): number {
+  if (espressoLevel >= 4) return 1.45;
+  if (espressoLevel === 3) return 1.25;
+  return 1.0;
+}
+
 export function getGoldenTipBonus(level: number): number {
-  if (level >= 3) return 1400;
+  if (level >= 4) return 1800;
+  if (level === 3) return 1400;
   if (level === 2) return 1000;
   return 700;
 }
 
 export function getOvenSlotCount(level: number): number {
-  return level >= 2 ? 3 : 2;
+  if (level >= 4) return 6;
+  if (level === 3) return 4;
+  if (level === 2) return 3;
+  return 2;
+}
+
+export function getMaxDisplayBreads(ovenLevel: number): number {
+  return ovenLevel >= 3 ? MAX_DISPLAY_BREADS_EXPANDED : MAX_DISPLAY_BREADS;
 }
 
 export function getBakeSpeedMultiplier(level: number): number {
-  if (level >= 3) return 1.35;
+  if (level >= 4) return 1.55;
+  if (level === 3) return 1.35;
   if (level === 2) return 1.18;
   return 1.0;
 }
 
 export function getBurnGraceBonus(level: number): number {
-  return level >= 3 ? 4 : 0;
+  if (level >= 4) return 6;
+  if (level === 3) return 4;
+  return 0;
 }
 
 export function getPatienceMultiplier(level: number): number {
-  if (level >= 3) return 1.4;
+  if (level >= 4) return 1.55;
+  if (level === 3) return 1.4;
   if (level === 2) return 1.2;
   return 1.0;
 }
 
 export function getInteriorTipBonus(level: number): number {
-  if (level >= 3) return 700;
+  if (level >= 4) return 1100;
+  if (level === 3) return 700;
   if (level === 2) return 300;
   return 0;
 }
