@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bike,
   BookOpen,
+  CheckCircle2,
+  ClipboardList,
   Clock,
   FastForward,
   Flame,
@@ -13,6 +16,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   BREAD_LIST,
@@ -44,6 +48,12 @@ import {
   resolveCupRecipe,
 } from '../game/economy';
 import { generateCustomerOrder } from '../game/customers';
+import { getEffectiveInterestRate, getRecipeBonuses } from '../game/mergeLab';
+import {
+  generateDailyMissions,
+  generateDeliveryOrder,
+  isDeliveryComplete,
+} from '../game/missions';
 import {
   findNextAutoServeCandidate,
   findNextBaristaTarget,
@@ -56,8 +66,11 @@ import {
   CupBuilderState,
   CupTemp,
   CustomerOrder,
+  DailyMission,
+  DeliveryOrder,
   GameState,
   Inventory,
+  MissionMetric,
   OvenSlot,
 } from '../game/types';
 import { BreadSvg, CoffeeCupSvg, CustomerAvatar, MiniCoffeeBadgeSvg } from './CafeArt';
@@ -116,7 +129,12 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
 }) => {
   const difficultyCfg = DIFFICULTIES[game.difficulty];
   const dayDuration = difficultyCfg.dayDurationSec;
-  const dailyInterest = calculateDailyInterest(game.debt, game.dailyInterestRate);
+  const effectiveInterestRate = getEffectiveInterestRate(game);
+  const dailyInterest = calculateDailyInterest(game.debt, effectiveInterestRate);
+  const recipeBonuses = useMemo(
+    () => getRecipeBonuses(game.discoveredRecipes),
+    [game.discoveredRecipes],
+  );
   const dailyWages = calculateDailyStaffWages(game.staff);
   const activeStaffCount = getActiveStaffCount(game.staff);
   const maxCustomers = getMaxCustomers(game.staff);
@@ -133,8 +151,14 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [paused, setPaused] = useState(false);
   const [showRecipes, setShowRecipes] = useState(false);
+  const [showMissions, setShowMissions] = useState(false);
   const [cash, setCash] = useState(game.cash);
   const [inventory, setInventory] = useState<Inventory>({ ...game.inventory });
+
+  const [missions, setMissions] = useState<DailyMission[]>(() =>
+    generateDailyMissions(game.day, activeStaffCount),
+  );
+  const [delivery, setDelivery] = useState<DeliveryOrder | null>(null);
 
   const [customers, setCustomers] = useState<CustomerOrder[]>([]);
   const [cup, setCup] = useState<CupBuilderState>(EMPTY_CUP);
@@ -181,6 +205,10 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const ovensRef = useRef(ovens);
   const cupRef = useRef(cup);
   const comboRef = useRef(combo);
+  const missionsRef = useRef(missions);
+  const deliveryRef = useRef(delivery);
+  const deliveryTriggersRef = useRef({ first: false, second: false });
+  const rushAnnouncedRef = useRef(false);
   cashRef.current = cash;
   invRef.current = inventory;
   customersRef.current = customers;
@@ -188,6 +216,8 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   ovensRef.current = ovens;
   cupRef.current = cup;
   comboRef.current = combo;
+  missionsRef.current = missions;
+  deliveryRef.current = delivery;
 
   // Staff timers
   const bakerCooldownRef = useRef(0.5);
@@ -205,6 +235,44 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     [],
   );
 
+  const updateMissionProgress = useCallback(
+    (metric: MissionMetric, amount: number, mode: 'add' | 'max' = 'add') => {
+      let justCompleted: DailyMission | null = null;
+      const next = missionsRef.current.map((m) => {
+        if (m.metric !== metric) return m;
+        const nextProg =
+          mode === 'max' ? Math.max(m.progress, amount) : m.progress + amount;
+        if (m.progress < m.target && nextProg >= m.target) {
+          justCompleted = { ...m, progress: nextProg };
+        }
+        return { ...m, progress: Math.min(m.target, nextProg) };
+      });
+      missionsRef.current = next;
+      setMissions(next);
+      if (justCompleted) {
+        const doneMission = justCompleted as DailyMission;
+        sound.playPerfect();
+        pushToast(`📋 미션 달성!`, 'tip', `${doneMission.title} (보상 받기)`);
+      }
+    },
+    [pushToast],
+  );
+
+  const handleClaimMission = (missionId: string) => {
+    const target = missionsRef.current.find((m) => m.id === missionId);
+    if (!target || target.claimed || target.progress < target.target) return;
+    const next = missionsRef.current.map((m) =>
+      m.id === missionId ? { ...m, claimed: true } : m,
+    );
+    missionsRef.current = next;
+    setMissions(next);
+    cashRef.current += target.rewardCash;
+    setCash(cashRef.current);
+    statsRef.current.tips += target.rewardCash;
+    sound.playCash();
+    pushToast(`+${formatWon(target.rewardCash)}`, 'cash', '일일 미션 보상 수령!');
+  };
+
   const resolvedCoffeeId = useMemo(() => resolveCupRecipe(cup), [cup]);
   const selectedBreadId =
     selectedBreadIdx !== null && displayBreads[selectedBreadIdx]
@@ -214,12 +282,23 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
   const triggerDayEnd = useCallback(() => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    // Auto-claim any completed but unclaimed daily mission rewards before interest check!
+    let autoBonus = 0;
+    for (const m of missionsRef.current) {
+      if (!m.claimed && m.progress >= m.target) {
+        autoBonus += m.rewardCash;
+      }
+    }
+    if (autoBonus > 0) {
+      cashRef.current += autoBonus;
+      statsRef.current.tips += autoBonus;
+    }
     onFinishDay({ ...statsRef.current }, cashRef.current, { ...invRef.current });
   }, [onFinishDay]);
 
   // Main 100ms simulation + staff automation tick
   useEffect(() => {
-    if (paused || showRecipes) return;
+    if (paused || showRecipes || showMissions) return;
 
     const espressoMs = getEspressoDurationMs(game.upgrades.espressoLevel);
     const bakeSpeed =
@@ -232,13 +311,61 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     const interval = window.setInterval(() => {
       const dt = 0.1;
 
-      // 1. Clock (computed synchronously from ref)
+      // 1. Clock & Lunch Rush / Group Delivery event triggers
       const nextElapsed = Math.min(dayDuration, elapsedRef.current + dt);
       elapsedRef.current = nextElapsed;
       setElapsedSec(nextElapsed);
       if (nextElapsed >= dayDuration) {
         window.setTimeout(() => triggerDayEnd(), 50);
         return;
+      }
+
+      const dayRatio = nextElapsed / dayDuration;
+      const inLunchRush = dayRatio >= 0.33 && dayRatio <= 0.56;
+      if (inLunchRush && !rushAnnouncedRef.current) {
+        rushAnnouncedRef.current = true;
+        sound.playOvenDing();
+        pushToast('⚡ 런치 피크 타임 시작!', 'tip', '손님 폭증 · 모든 팁 +50%!');
+      }
+
+      // Group Delivery order triggers (around 10:48 and 14:35)
+      if (
+        !deliveryTriggersRef.current.first &&
+        dayRatio >= 0.19 &&
+        deliveryRef.current === null
+      ) {
+        deliveryTriggersRef.current.first = true;
+        const freshDeliv = generateDeliveryOrder(game.day);
+        deliveryRef.current = freshDeliv;
+        setDelivery(freshDeliv);
+        sound.playOvenDing();
+        pushToast('🛵 오피스 단체 배달 콜!', 'tip', `${freshDeliv.clientName} (+${formatWon(freshDeliv.rewardCash)})`);
+      } else if (
+        !deliveryTriggersRef.current.second &&
+        dayRatio >= 0.62 &&
+        deliveryRef.current === null
+      ) {
+        deliveryTriggersRef.current.second = true;
+        const freshDeliv = generateDeliveryOrder(game.day);
+        deliveryRef.current = freshDeliv;
+        setDelivery(freshDeliv);
+        sound.playOvenDing();
+        pushToast('🛵 오후 단체 배달 콜!', 'tip', `${freshDeliv.clientName} (+${formatWon(freshDeliv.rewardCash)})`);
+      }
+
+      // Tick active delivery countdown
+      if (deliveryRef.current) {
+        const nextLeft = deliveryRef.current.timeLeftSec - dt;
+        if (nextLeft <= 0) {
+          deliveryRef.current = null;
+          setDelivery(null);
+          sound.playError();
+          pushToast('🛵 배달 주문 시간이 초과되었어요!', 'warn');
+        } else {
+          const updatedDeliv = { ...deliveryRef.current, timeLeftSec: nextLeft };
+          deliveryRef.current = updatedDeliv;
+          setDelivery(updatedDeliv);
+        }
       }
 
       // 2. Player espresso extraction (synced with cupRef)
@@ -359,8 +486,11 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
                 }
               }
 
-              const coffeePrice = COFFEE_RECIPES[target.coffeeId].price;
-              const breadPrice = target.breadId ? BREAD_RECIPES[target.breadId].price : 0;
+              const coffeePrice =
+                COFFEE_RECIPES[target.coffeeId].price + recipeBonuses.coffeePriceBonus;
+              const breadPrice = target.breadId
+                ? BREAD_RECIPES[target.breadId].price + recipeBonuses.bakeryPriceBonus
+                : 0;
               const goldenRoll = baristaLevel >= 2 && Math.random() < 0.5;
               let tip =
                 getInteriorTipBonus(game.upgrades.interiorLevel) +
@@ -368,6 +498,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               if (target.patience >= 60) tip += 400;
               if (goldenRoll) tip += getGoldenTipBonus(game.upgrades.espressoLevel);
               if (target.breadId) tip += 400;
+              if (inLunchRush) tip = Math.round(tip * 1.5);
 
               const nextCombo = comboRef.current + 1;
               comboRef.current = nextCombo;
@@ -380,6 +511,11 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               statsRef.current.servedCount += 1;
               statsRef.current.autoServedCount += 1;
               statsRef.current.maxCombo = Math.max(statsRef.current.maxCombo, nextCombo);
+
+              updateMissionProgress('served', 1);
+              if (target.breadId) updateMissionProgress('bread_sold', 1);
+              if (goldenRoll) updateMissionProgress('golden_crema', 1);
+              updateMissionProgress('max_combo', nextCombo, 'max');
 
               cashRef.current += totalEarned;
               setCash(cashRef.current);
@@ -438,8 +574,12 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
               );
             }
 
-            const coffeePrice = target.coffeeId ? COFFEE_RECIPES[target.coffeeId].price : 0;
-            const breadPrice = target.breadId ? BREAD_RECIPES[target.breadId].price : 0;
+            const coffeePrice = target.coffeeId
+              ? COFFEE_RECIPES[target.coffeeId].price + recipeBonuses.coffeePriceBonus
+              : 0;
+            const breadPrice = target.breadId
+              ? BREAD_RECIPES[target.breadId].price + recipeBonuses.bakeryPriceBonus
+              : 0;
 
             let tip =
               getInteriorTipBonus(game.upgrades.interiorLevel) +
@@ -452,6 +592,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             if (nextCombo >= 3) {
               tip += Math.min(1_800, (nextCombo - 2) * 350);
             }
+            if (inLunchRush) tip = Math.round(tip * 1.5);
             comboRef.current = nextCombo;
             setCombo(nextCombo);
 
@@ -462,6 +603,11 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             statsRef.current.servedCount += 1;
             statsRef.current.autoServedCount += 1;
             statsRef.current.maxCombo = Math.max(statsRef.current.maxCombo, nextCombo);
+
+            updateMissionProgress('served', 1);
+            if (target.breadId) updateMissionProgress('bread_sold', 1);
+            if (usedGolden) updateMissionProgress('golden_crema', 1);
+            updateMissionProgress('max_combo', nextCombo, 'max');
 
             cashRef.current += totalEarned;
             setCash(cashRef.current);
@@ -533,8 +679,9 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             ),
           );
           const rawBase = Math.max(2.6, 4.3 - (game.day - 1) * 0.12);
-          const adjusted = Math.max(1.3, rawBase / trafficMultiplier);
-          spawnCooldownRef.current = adjusted + Math.random() * 1.1;
+          const rushSpeed = inLunchRush ? 1.35 : 1.0;
+          const adjusted = Math.max(1.1, rawBase / (trafficMultiplier * rushSpeed));
+          spawnCooldownRef.current = adjusted + Math.random() * 1.0;
         }
       }
 
@@ -561,9 +708,13 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     promoterActive,
     promoterLevel,
     pushToast,
+    recipeBonuses.bakeryPriceBonus,
+    recipeBonuses.coffeePriceBonus,
+    showMissions,
     showRecipes,
     trafficMultiplier,
     triggerDayEnd,
+    updateMissionProgress,
   ]);
 
   // --- Player Barista actions ---
@@ -789,8 +940,15 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
       return;
     }
 
-    const coffeePrice = customer.coffeeId ? COFFEE_RECIPES[customer.coffeeId].price : 0;
-    const breadPrice = customer.breadId ? BREAD_RECIPES[customer.breadId].price : 0;
+    const coffeePrice = customer.coffeeId
+      ? COFFEE_RECIPES[customer.coffeeId].price + recipeBonuses.coffeePriceBonus
+      : 0;
+    const breadPrice = customer.breadId
+      ? BREAD_RECIPES[customer.breadId].price + recipeBonuses.bakeryPriceBonus
+      : 0;
+
+    const inLunchRushNow =
+      elapsedRef.current / dayDuration >= 0.33 && elapsedRef.current / dayDuration <= 0.56;
 
     let tip =
       getInteriorTipBonus(game.upgrades.interiorLevel) +
@@ -807,6 +965,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     if (nextCombo >= 3) {
       tip += Math.min(1_800, (nextCombo - 2) * 350);
     }
+    if (inLunchRushNow) tip = Math.round(tip * 1.5);
 
     const totalEarned = coffeePrice + breadPrice + tip;
     statsRef.current.coffeeRevenue += coffeePrice;
@@ -814,6 +973,11 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     statsRef.current.tips += tip;
     statsRef.current.servedCount += 1;
     statsRef.current.maxCombo = Math.max(statsRef.current.maxCombo, nextCombo);
+
+    updateMissionProgress('served', 1);
+    if (customer.breadId) updateMissionProgress('bread_sold', 1);
+    if (customer.coffeeId && cup.espressoPerfect) updateMissionProgress('golden_crema', 1);
+    updateMissionProgress('max_combo', nextCombo, 'max');
 
     cashRef.current += totalEarned;
     setCash(cashRef.current);
@@ -846,13 +1010,94 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
     });
   };
 
+  // --- Pack Group Delivery Order (1-tap smart packing from cup & display!) ---
+  const canPackDeliveryCoffee =
+    delivery !== null &&
+    delivery.coffeePacked < delivery.coffeeRequired &&
+    resolvedCoffeeId === delivery.coffeeId;
+  const canPackDeliveryBread =
+    delivery !== null &&
+    delivery.breadPacked < delivery.breadRequired &&
+    displayBreads.includes(delivery.breadId);
+  const canPackAnyDelivery = canPackDeliveryCoffee || canPackDeliveryBread;
+
+  const handlePackDelivery = () => {
+    const curDeliv = deliveryRef.current;
+    if (!curDeliv) return;
+
+    let packedSomething = false;
+    let nextCoffeePacked = curDeliv.coffeePacked;
+    let nextBreadPacked = curDeliv.breadPacked;
+
+    if (
+      nextCoffeePacked < curDeliv.coffeeRequired &&
+      resolveCupRecipe(cupRef.current) === curDeliv.coffeeId
+    ) {
+      nextCoffeePacked += 1;
+      cupRef.current = EMPTY_CUP;
+      setCup(EMPTY_CUP);
+      packedSomething = true;
+    }
+
+    if (nextBreadPacked < curDeliv.breadRequired) {
+      const bIdx = displayRef.current.indexOf(curDeliv.breadId);
+      if (bIdx !== -1) {
+        nextBreadPacked += 1;
+        const nextDisp = displayRef.current.filter((_, i) => i !== bIdx);
+        displayRef.current = nextDisp;
+        setDisplayBreads(nextDisp);
+        setSelectedBreadIdx((prev) =>
+          prev === null ? null : prev === bIdx ? null : prev > bIdx ? prev - 1 : prev,
+        );
+        updateMissionProgress('bread_sold', 1);
+        packedSomething = true;
+      }
+    }
+
+    if (!packedSomething) {
+      sound.playError();
+      pushToast('배달에 맞는 커피나 진열 빵을 먼저 준비해 주세요!', 'warn');
+      return;
+    }
+
+    const updated: DeliveryOrder = {
+      ...curDeliv,
+      coffeePacked: nextCoffeePacked,
+      breadPacked: nextBreadPacked,
+    };
+
+    if (isDeliveryComplete(updated)) {
+      deliveryRef.current = null;
+      setDelivery(null);
+      cashRef.current += updated.rewardCash;
+      setCash(cashRef.current);
+      statsRef.current.coffeeRevenue += Math.round(updated.rewardCash * 0.55);
+      statsRef.current.bakeryRevenue += Math.round(updated.rewardCash * 0.45);
+      statsRef.current.servedCount += 1;
+      updateMissionProgress('served', 1);
+      updateMissionProgress('delivery_completed', 1);
+      sound.playVictory();
+      pushToast(`🛵 배달 완료! +${formatWon(updated.rewardCash)}`, 'cash', updated.clientName);
+    } else {
+      deliveryRef.current = updated;
+      setDelivery(updated);
+      sound.playPerfect();
+      pushToast('🛵 배달 봉투에 담았어요!', 'tip');
+    }
+  };
+
   // Clock
   const totalInGameMin = Math.floor((elapsedSec / dayDuration) * 540);
   const clockHour = 9 + Math.floor(totalInGameMin / 60);
   const clockMin = totalInGameMin % 60;
   const clockStr = `${String(clockHour).padStart(2, '0')}:${String(clockMin).padStart(2, '0')}`;
   const timeProgress = Math.min(100, (elapsedSec / dayDuration) * 100);
+  const isLunchRush = elapsedSec / dayDuration >= 0.33 && elapsedSec / dayDuration <= 0.56;
   const interestShortfall = Math.max(0, dailyInterest - cash);
+  const claimableMissionsCount = missions.filter(
+    (m) => !m.claimed && m.progress >= m.target,
+  ).length;
+  const completedMissionsCount = missions.filter((m) => m.progress >= m.target).length;
 
   const readyOvenSlot = ovens.find((o) => o.status === 'ready');
   const burntOvenSlot = ovens.find((o) => o.status === 'burnt');
@@ -931,18 +1176,37 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
           className="float-badge-btn"
           onClick={() => {
             sound.playTap();
+            setShowMissions(true);
+          }}
+        >
+          <div className={`float-badge-icon ${claimableMissionsCount > 0 ? 'gold pulse' : 'teal'}`}>
+            <ClipboardList size={19} />
+            {claimableMissionsCount > 0 && (
+              <span className="badge-pip">{claimableMissionsCount}</span>
+            )}
+          </div>
+          <span className="float-badge-label">
+            미션 {completedMissionsCount}/{missions.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="float-badge-btn"
+          onClick={() => {
+            sound.playTap();
             setShowRecipes(true);
           }}
         >
           <div className="float-badge-icon teal">
-            <BookOpen size={20} />
+            <BookOpen size={19} />
           </div>
           <span className="float-badge-label">레시피</span>
         </button>
 
         <div className="float-badge-btn static">
           <div className="float-badge-icon gold">
-            <Home size={19} />
+            <Home size={18} />
             <span className="badge-pip">{stageInfo.stage}</span>
           </div>
           <span className="float-badge-label">상환 {stageInfo.repaidPct}%</span>
@@ -951,7 +1215,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         {activeStaffCount > 0 && (
           <div className="float-badge-btn static">
             <div className="float-badge-icon purple">
-              <Users size={19} />
+              <Users size={18} />
               <span className="badge-pip">{activeStaffCount}</span>
             </div>
             <span className="float-badge-label">
@@ -963,7 +1227,7 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
         {combo >= 2 && (
           <div className="float-badge-btn combo-pop">
             <div className="float-badge-icon flame">
-              <Flame size={20} />
+              <Flame size={19} />
             </div>
             <span className="float-badge-label">{combo}연속!</span>
           </div>
@@ -981,6 +1245,15 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             <div className="mini-time-fill" style={{ width: `${timeProgress}%` }} />
           </div>
         </div>
+
+        {isLunchRush && (
+          <div className="float-badge-btn static">
+            <div className="float-badge-icon flame">
+              <Zap size={19} />
+            </div>
+            <span className="float-badge-label">피크 팁+50%</span>
+          </div>
+        )}
 
         <button
           type="button"
@@ -1128,6 +1401,52 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
           );
         })}
       </div>
+
+      {/* Active Office Group Delivery Strip */}
+      {delivery && (
+        <div className={`delivery-floating-strip ${canPackAnyDelivery ? 'pack-ready' : ''}`}>
+          <div className="deliv-left">
+            <span className="deliv-icon">
+              <Bike size={16} />
+            </span>
+            <div className="deliv-meta">
+              <div className="deliv-title">
+                <strong>{delivery.clientName}</strong>
+                <span className="deliv-timer">{Math.ceil(delivery.timeLeftSec)}초</span>
+              </div>
+              <div className="deliv-reqs">
+                <span
+                  className={
+                    delivery.coffeePacked >= delivery.coffeeRequired ? 'done' : ''
+                  }
+                >
+                  ☕ {COFFEE_RECIPES[delivery.coffeeId].shortName} {delivery.coffeePacked}/
+                  {delivery.coffeeRequired}
+                </span>
+                <span
+                  className={
+                    delivery.breadPacked >= delivery.breadRequired ? 'done' : ''
+                  }
+                >
+                  🥐 {BREAD_RECIPES[delivery.breadId].shortName} {delivery.breadPacked}/
+                  {delivery.breadRequired}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className={`glossy-btn xs ${canPackAnyDelivery ? 'done pulse-btn' : 'gold'}`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              handlePackDelivery();
+            }}
+          >
+            {canPackAnyDelivery ? '✨ 담기!' : `+${formatWonCompact(delivery.rewardCash)}`}
+          </button>
+        </div>
+      )}
 
       {/* Low Interest Warning Pill */}
       {interestShortfall > 0 && elapsedSec > dayDuration * 0.45 && (
@@ -1364,6 +1683,65 @@ export const DayPlayScreen: React.FC<DayPlayScreenProps> = ({
             >
               영업 계속하기
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Missions Modal */}
+      {showMissions && (
+        <div className="modal-backdrop" onClick={() => setShowMissions(false)}>
+          <div className="glossy-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>📋 DAY {game.day} 일일 미션</h2>
+              <button
+                type="button"
+                className="glossy-btn xs cream"
+                onClick={() => setShowMissions(false)}
+              >
+                닫기
+              </button>
+            </div>
+            <p className="hint-txt">
+              미션을 달성하면 즉시 현금 보상을 받을 수 있어요! (마감 시 미수령 보상 자동 지급)
+            </p>
+            <div className="mission-list">
+              {missions.map((m) => {
+                const done = m.progress >= m.target;
+                const pct = Math.min(100, Math.round((m.progress / m.target) * 100));
+                return (
+                  <div key={m.id} className={`mission-card ${done ? 'done' : ''}`}>
+                    <div className="mission-top">
+                      <strong>{m.title}</strong>
+                      <span className="mission-reward">+{formatWon(m.rewardCash)}</span>
+                    </div>
+                    <div className="mission-bar-row">
+                      <div className="progress-track">
+                        <div className="progress-fill green" style={{ width: `${pct}%` }} />
+                      </div>
+                      <small>
+                        {m.progress}/{m.target}
+                      </small>
+                    </div>
+                    {done && (
+                      <button
+                        type="button"
+                        className={`glossy-btn xs ${m.claimed ? 'done' : 'gold'}`}
+                        disabled={m.claimed}
+                        onClick={() => handleClaimMission(m.id)}
+                      >
+                        {m.claimed ? (
+                          <>
+                            <CheckCircle2 size={13} /> 수령 완료
+                          </>
+                        ) : (
+                          `🎁 ${formatWon(m.rewardCash)} 보상 받기`
+                        )}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

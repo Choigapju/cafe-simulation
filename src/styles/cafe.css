@@ -359,6 +359,10 @@ button:disabled {
   background: linear-gradient(180deg, #a78bfa 0%, #6d28d9 100%);
 }
 
+.float-badge-icon.pulse {
+  animation: pulseBtn 0.7s infinite;
+}
+
 .badge-pip {
   position: absolute;
   top: -5px;
@@ -770,6 +774,138 @@ button:disabled {
   align-items: center;
   gap: 5px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* Office Group Delivery Floating Strip */
+.delivery-floating-strip {
+  position: relative;
+  z-index: 21;
+  margin: 0 10px 6px;
+  background: linear-gradient(180deg, #fffdf7 0%, #fef0d3 100%);
+  border: 2.5px solid #f59e0b;
+  border-radius: 16px;
+  padding: 6px 9px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 4px 0 rgba(160, 88, 12, 0.35), 0 8px 18px rgba(0, 0, 0, 0.3);
+}
+
+.delivery-floating-strip.pack-ready {
+  border-color: #22a063;
+  box-shadow: 0 0 0 3px rgba(34, 160, 99, 0.35), 0 4px 0 #157446;
+}
+
+.deliv-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.deliv-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #fb923c 0%, #ea580c 100%);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.deliv-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.deliv-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.72rem;
+  color: var(--wood-dark);
+}
+
+.deliv-timer {
+  background: #fee2e2;
+  color: #b91c1c;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 900;
+}
+
+.deliv-reqs {
+  display: flex;
+  gap: 8px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.deliv-reqs span.done {
+  color: #167a4b;
+  text-decoration: line-through;
+}
+
+.pulse-btn {
+  animation: pulseBtn 0.65s infinite;
+}
+
+/* Mission Cards */
+.mission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mission-card {
+  background: #fffdf9;
+  border: 1.5px solid var(--border-warm);
+  border-radius: 14px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mission-card.done {
+  border-color: #22a063;
+  background: #f0fdf4;
+}
+
+.mission-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.82rem;
+}
+
+.mission-reward {
+  font-weight: 900;
+  color: #167a4b;
+  font-size: 0.78rem;
+}
+
+.mission-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mission-bar-row .progress-track {
+  flex: 1;
+}
+
+.mission-bar-row small {
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--text-muted);
 }
 
 /* ========= BOTTOM GLOSSY 3D MOBILE ACTION DOCK ========= */
@@ -1503,6 +1639,256 @@ button:disabled {
 .eod-tabs.four {
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
+}
+
+.eod-tabs.five {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+}
+
+.eod-tabs.five .eod-tab {
+  font-size: 0.68rem;
+  padding: 7px 2px;
+  gap: 2px;
+}
+
+/* 4x4 Mini Merge Lab (Foodstars-inspired!) */
+.merge-header-card {
+  background: linear-gradient(180deg, #4b2d1b 0%, #341d10 100%);
+  color: #fffaf0;
+  border-radius: 14px;
+  padding: 8px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.energy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.8rem;
+  color: #fde047;
+}
+
+.energy-pill strong {
+  font-size: 0.96rem;
+  color: #fff;
+}
+
+.convert-btns {
+  display: flex;
+  gap: 4px;
+}
+
+.mini-convert-btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fffdf5;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-radius: 9px;
+  padding: 4px 7px;
+  font-size: 0.66rem;
+  font-weight: 900;
+}
+
+.merge-discovery-banner {
+  background: linear-gradient(90deg, #f59e0b, #d97706);
+  color: #fff;
+  border: 2px solid #fffdf5;
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 0.78rem;
+  font-weight: 900;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.merge-generators {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.merge-grid-4x4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  background: #e5d2ba;
+  border: 2.5px solid #fffdf8;
+  border-radius: 16px;
+  padding: 7px;
+  box-shadow: inset 0 2px 6px rgba(67, 40, 24, 0.2);
+}
+
+.merge-cell {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: rgba(255, 250, 241, 0.65);
+  border: 2px dashed #cbb192;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  gap: 1px;
+}
+
+.merge-cell.filled {
+  border-style: solid;
+  border-color: #fff;
+  box-shadow: 0 3px 0 rgba(70, 42, 20, 0.28);
+}
+
+.merge-cell.filled.lv-1 {
+  background: linear-gradient(180deg, #fffdf8 0%, #f1e3ce 100%);
+}
+
+.merge-cell.filled.lv-2 {
+  background: linear-gradient(180deg, #fff6e5 0%, #f2cf9a 100%);
+}
+
+.merge-cell.filled.lv-3 {
+  background: linear-gradient(180deg, #ffe7c2 0%, #e7a456 100%);
+}
+
+.merge-cell.filled.lv-4 {
+  background: linear-gradient(180deg, #fff3a1 0%, #f5a623 100%);
+  border-color: #fef08a;
+}
+
+.merge-cell.selected {
+  border-color: #259689;
+  box-shadow: 0 0 0 3px rgba(37, 150, 137, 0.45);
+  transform: scale(1.04);
+}
+
+.merge-cell.merge-partner {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.55);
+  animation: pulseBtn 0.6s infinite;
+}
+
+.merge-lv-tag {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 0.54rem;
+  font-weight: 900;
+  color: var(--wood-dark);
+  background: rgba(255, 255, 255, 0.78);
+  padding: 0 3px;
+  border-radius: 5px;
+}
+
+.merge-emoji {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.merge-name {
+  font-size: 0.54rem;
+  font-weight: 900;
+  color: var(--wood-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.merge-empty-dot {
+  font-size: 0.9rem;
+  color: #bda385;
+}
+
+.ship-chip {
+  position: absolute;
+  bottom: 2px;
+  background: #167a4b;
+  color: #fff;
+  font-size: 0.52rem;
+  font-weight: 900;
+  padding: 1px 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cookbook-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cookbook-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cookbook-head h4 {
+  margin: 0;
+  font-size: 0.78rem;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bonus-summary-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.65rem;
+  font-weight: 900;
+  color: #167a4b;
+  background: #dcfce7;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.cookbook-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.cookbook-card {
+  background: #fffdf8;
+  border: 1.5px solid var(--border-warm);
+  border-radius: 11px;
+  padding: 6px 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cookbook-card.unlocked {
+  border-color: #22a063;
+  background: #f0fdf4;
+}
+
+.cookbook-card.locked {
+  opacity: 0.65;
+}
+
+.cb-emoji {
+  font-size: 1.15rem;
+}
+
+.cb-info strong {
+  display: block;
+  font-size: 0.68rem;
+}
+
+.cb-info small {
+  font-size: 0.6rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+  display: block;
 }
 
 /* Staff Hiring Tab */

@@ -125,6 +125,66 @@ export interface DaySummary {
   wagesPaid: number;
 }
 
+export type MergeChainId = 'coffee' | 'bakery';
+
+export interface MergeTile {
+  id: string;
+  chain: MergeChainId;
+  level: number; // 1..4
+}
+
+export type SecretRecipeId =
+  | 'ethiopia_drip'
+  | 'artisan_baguette'
+  | 'vienna_einspanner'
+  | 'truffle_salt_bread'
+  | 'gold_coldbrew'
+  | 'tiramisu_croissant';
+
+export interface SecretRecipeDef {
+  id: SecretRecipeId;
+  name: string;
+  emoji: string;
+  chain: MergeChainId;
+  requiredLevel: number;
+  coffeePriceBonus: number;
+  bakeryPriceBonus: number;
+  interestRateReduction: number; // e.g. 0.002 = -0.2%p
+  discoveryReward: number;
+  description: string;
+}
+
+export type MissionMetric =
+  | 'served'
+  | 'bread_sold'
+  | 'ice_sold'
+  | 'golden_crema'
+  | 'max_combo'
+  | 'delivery_completed';
+
+export interface DailyMission {
+  id: string;
+  title: string;
+  metric: MissionMetric;
+  target: number;
+  progress: number;
+  rewardCash: number;
+  claimed: boolean;
+}
+
+export interface DeliveryOrder {
+  id: string;
+  clientName: string;
+  coffeeId: CoffeeId;
+  coffeeRequired: number;
+  coffeePacked: number;
+  breadId: BreadId;
+  breadRequired: number;
+  breadPacked: number;
+  rewardCash: number;
+  timeLeftSec: number;
+  maxTimeSec: number;
+}
 export interface UpgradesState {
   espressoLevel: number; // 1..3
   ovenLevel: number; // 1..3
@@ -175,6 +235,9 @@ export interface GameState {
   inventory: Inventory;
   upgrades: UpgradesState;
   staff: StaffState;
+  mergeBoard: Array<MergeTile | null>; // 16 slots (4x4)
+  researchEnergy: number;
+  discoveredRecipes: SecretRecipeId[];
   lastDaySummary: DaySummary | null;
   bankruptcyReason: BankruptcyReason | null;
   stats: LifetimeStats;

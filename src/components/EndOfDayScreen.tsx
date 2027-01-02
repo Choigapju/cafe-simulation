@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
+  FlaskConical,
   Package,
   Sparkles,
   TrendingDown,
@@ -21,8 +22,17 @@ import {
   getCustomerTrafficMultiplier,
   getMaxCustomers,
 } from '../game/economy';
+import { getEffectiveInterestRate } from '../game/mergeLab';
 import { sound } from '../game/sound';
-import { GameState, IngredientId, StaffRoleId, UpgradesState } from '../game/types';
+import {
+  GameState,
+  IngredientId,
+  MergeChainId,
+  SecretRecipeDef,
+  StaffRoleId,
+  UpgradesState,
+} from '../game/types';
+import { MergeLabPanel } from './MergeLabPanel';
 
 interface SettlementProps {
   game: GameState;
@@ -148,6 +158,10 @@ interface EndOfDayMarketProps {
   onBuyUpgrade: (key: keyof UpgradesState) => void;
   onHireOrUpgradeStaff: (roleId: StaffRoleId) => void;
   onToggleStaffShift: (roleId: StaffRoleId) => void;
+  onSpawnMergeTile: (chain: MergeChainId) => void;
+  onMergeTiles: (fromIdx: number, toIdx: number) => SecretRecipeDef | null;
+  onShipMaster: (slotIdx: number) => void;
+  onConvertIngredient: (id: Extract<IngredientId, 'beans' | 'flour'>) => void;
   onStartNextDay: () => void;
 }
 
@@ -158,9 +172,13 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
   onBuyUpgrade,
   onHireOrUpgradeStaff,
   onToggleStaffShift,
+  onSpawnMergeTile,
+  onMergeTiles,
+  onShipMaster,
+  onConvertIngredient,
   onStartNextDay,
 }) => {
-  const [tab, setTab] = useState<'supplies' | 'staff' | 'bank' | 'upgrades'>('supplies');
+  const [tab, setTab] = useState<'supplies' | 'staff' | 'lab' | 'bank' | 'upgrades'>('supplies');
   const [cart, setCart] = useState<Partial<Record<IngredientId, number>>>({});
   const stageInfo = useMemo(() => getCafeRenovationStage(game), [game]);
 
@@ -181,7 +199,8 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
   const wouldBankrupt = projectedDebt > game.debtLimit;
 
   const debtRiskPct = Math.min(100, Math.round((game.debt / game.debtLimit) * 100));
-  const tomorrowInterest = calculateDailyInterest(game.debt, game.dailyInterestRate);
+  const effectiveRate = getEffectiveInterestRate(game);
+  const tomorrowInterest = calculateDailyInterest(game.debt, effectiveRate);
 
   const adjustCart = (id: IngredientId, delta: number) => {
     sound.playTap();
@@ -235,8 +254,8 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
             </div>
           </div>
 
-          {/* 4 Glossy Tabs */}
-          <div className="eod-tabs four">
+          {/* 5 Glossy Tabs */}
+          <div className="eod-tabs five">
             <button
               type="button"
               className={`eod-tab ${tab === 'supplies' ? 'active' : ''}`}
@@ -245,7 +264,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('supplies');
               }}
             >
-              <Package size={14} /> 발주
+              <Package size={13} /> 발주
             </button>
             <button
               type="button"
@@ -255,7 +274,17 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('staff');
               }}
             >
-              <Users size={14} /> 알바{activeStaffCount > 0 ? `(${activeStaffCount})` : ''}
+              <Users size={13} /> 알바{activeStaffCount > 0 ? `(${activeStaffCount})` : ''}
+            </button>
+            <button
+              type="button"
+              className={`eod-tab ${tab === 'lab' ? 'active' : ''}`}
+              onClick={() => {
+                sound.playTap();
+                setTab('lab');
+              }}
+            >
+              <FlaskConical size={13} /> 연구{game.researchEnergy > 0 ? `⚡` : ''}
             </button>
             <button
               type="button"
@@ -265,7 +294,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('bank');
               }}
             >
-              <Building2 size={14} /> 대출
+              <Building2 size={13} /> 대출
             </button>
             <button
               type="button"
@@ -275,7 +304,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                 setTab('upgrades');
               }}
             >
-              <Wrench size={14} /> 시설
+              <Wrench size={13} /> 시설
             </button>
           </div>
 
@@ -464,7 +493,18 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
             </div>
           )}
 
-          {/* Tab 3: Bank / Loan */}
+          {/* Tab 3: Merge Lab */}
+          {tab === 'lab' && (
+            <MergeLabPanel
+              game={game}
+              onSpawnTile={onSpawnMergeTile}
+              onMergeTiles={onMergeTiles}
+              onShipMaster={onShipMaster}
+              onConvertIngredient={onConvertIngredient}
+            />
+          )}
+
+          {/* Tab 4: Bank / Loan */}
           {tab === 'bank' && (
             <div className="tab-body">
               <div className="bank-summary-card">
@@ -473,7 +513,7 @@ export const EndOfDayMarketScreen: React.FC<EndOfDayMarketProps> = ({
                   <strong className="big-debt">{formatWon(game.debt)}</strong>
                 </div>
                 <div className="bank-row">
-                  <span>내일 예상 이자 ({(game.dailyInterestRate * 100).toFixed(1)}%)</span>
+                  <span>내일 예상 이자 ({(effectiveRate * 100).toFixed(1)}%)</span>
                   <strong className="amber-txt">{formatWon(tomorrowInterest)} / 일</strong>
                 </div>
 

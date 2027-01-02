@@ -11,6 +11,10 @@ import {
   UPGRADE_DEFS,
 } from './constants';
 import {
+  createEmptyMergeBoard,
+  getEffectiveInterestRate,
+} from './mergeLab';
+import {
   CoffeeId,
   CupBuilderState,
   DaySummary,
@@ -49,6 +53,9 @@ export function createNewGame(difficulty: DifficultyId): GameState {
       interiorLevel: 1,
     },
     staff: cloneInitialStaff(),
+    mergeBoard: createEmptyMergeBoard(),
+    researchEnergy: 6,
+    discoveredRecipes: [],
     lastDaySummary: null,
     bankruptcyReason: null,
     stats: {
@@ -75,6 +82,12 @@ export function normalizeGameState(raw: GameState): GameState {
       barista: raw.staff?.barista ?? { level: 0, active: true },
       promoter: raw.staff?.promoter ?? { level: 0, active: true },
     },
+    mergeBoard:
+      Array.isArray(raw.mergeBoard) && raw.mergeBoard.length === 16
+        ? raw.mergeBoard
+        : createEmptyMergeBoard(),
+    researchEnergy: typeof raw.researchEnergy === 'number' ? raw.researchEnergy : 6,
+    discoveredRecipes: Array.isArray(raw.discoveredRecipes) ? raw.discoveredRecipes : [],
   };
 }
 
@@ -180,9 +193,12 @@ export function settleDayEnd(
   endCash: number,
   endInventory: Inventory,
 ): GameState {
-  const interestDue = calculateDailyInterest(state.debt, state.dailyInterestRate);
+  const effectiveRate = getEffectiveInterestRate(state);
+  const interestDue = calculateDailyInterest(state.debt, effectiveRate);
   const wagesDue = calculateDailyStaffWages(state.staff);
   const canPayInterest = endCash >= interestDue;
+  // Earn research energy every completed day (+6 base + 1 per 5 served customers, max +10)
+  const earnedEnergy = Math.min(10, 6 + Math.floor(dayStats.servedCount / 5));
 
   const summary: DaySummary = {
     day: state.day,
@@ -255,6 +271,7 @@ export function settleDayEnd(
     cash: nextCash,
     debt: nextDebt,
     inventory: endInventory,
+    researchEnergy: state.researchEnergy + earnedEnergy,
     lastDaySummary: summary,
     stats: { ...nextStats, peakDebt },
     phase: 'day_settlement',

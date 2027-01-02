@@ -17,6 +17,20 @@ import {
 } from './economy';
 import { CupBuilderState, CustomerOrder, GameState, OvenSlot } from './types';
 import {
+  convertIngredientToEnergy,
+  getEffectiveInterestRate,
+  getRecipeBonuses,
+  LV4_SHIP_REWARD,
+  mergeBoardTiles,
+  shipMasterTile,
+  spawnMergeTile,
+} from './mergeLab';
+import {
+  generateDailyMissions,
+  generateDeliveryOrder,
+  isDeliveryComplete,
+} from './missions';
+import {
   findNextAutoServeCandidate,
   findNextBaristaTarget,
   pickBreadForAutoBaker,
@@ -329,5 +343,60 @@ describe('cafe economy, loan & staff automation rules', () => {
     // Auto-barista (현우) also strictly picks earliest-arrived fulfillable coffee customer
     const baristaTarget = findNextBaristaTarget([lateCombo, earlyCombo], ['salt_bread'], inv);
     expect(baristaTarget?.id).toBe('c_combo_early');
+  });
+
+  it('supports 4x4 Merge Lab spawning, merging, secret recipe discovery, energy conversion, and Lv4 shipping', () => {
+    let state = createNewGame('standard');
+    const startCash = state.cash;
+    const startEnergy = state.researchEnergy;
+
+    // Convert 1 bean -> +2 energy
+    state = convertIngredientToEnergy(state, 'beans');
+    expect(state.researchEnergy).toBe(startEnergy + 2);
+    expect(state.inventory.beans).toBe(createNewGame('standard').inventory.beans - 1);
+
+    // Spawn 2 Lv1 coffee tiles (slots 0 & 1) and merge into Lv2 -> discovers ethiopia_drip!
+    state = spawnMergeTile(state, 'coffee');
+    state = spawnMergeTile(state, 'coffee');
+    expect(state.mergeBoard[0]?.level).toBe(1);
+    expect(state.mergeBoard[1]?.level).toBe(1);
+
+    const mergeRes = mergeBoardTiles(state, 0, 1);
+    expect(mergeRes.mergedLevel).toBe(2);
+    expect(mergeRes.newlyDiscovered?.id).toBe('ethiopia_drip');
+    expect(mergeRes.nextState.discoveredRecipes).toContain('ethiopia_drip');
+    expect(mergeRes.nextState.cash).toBe(startCash + 35_000);
+    expect(getRecipeBonuses(mergeRes.nextState.discoveredRecipes).coffeePriceBonus).toBe(300);
+
+    // Discovering Lv4 gold_coldbrew reduces effective daily interest rate by 0.2%p
+    const withLv4: GameState = {
+      ...mergeRes.nextState,
+      discoveredRecipes: ['ethiopia_drip', 'gold_coldbrew'],
+      mergeBoard: mergeRes.nextState.mergeBoard.map((c, idx) =>
+        idx === 0 ? { id: 'lv4_test', chain: 'coffee', level: 4 } : c,
+      ),
+    };
+    expect(getEffectiveInterestRate(withLv4)).toBe(0.016);
+
+    // Ship Lv4 tile -> clears slot and grants LV4_SHIP_REWARD
+    const shipped = shipMasterTile(withLv4, 0);
+    expect(shipped.mergeBoard[0]).toBeNull();
+    expect(shipped.cash).toBe(withLv4.cash + LV4_SHIP_REWARD);
+  });
+
+  it('generates daily missions and tracks group delivery completion', () => {
+    const missions = generateDailyMissions(2, 1);
+    expect(missions).toHaveLength(3);
+    expect(missions.every((m) => m.target > 0 && m.rewardCash > 0 && !m.claimed)).toBe(true);
+
+    const order = generateDeliveryOrder(3);
+    expect(isDeliveryComplete(order)).toBe(false);
+
+    const completed = {
+      ...order,
+      coffeePacked: order.coffeeRequired,
+      breadPacked: order.breadRequired,
+    };
+    expect(isDeliveryComplete(completed)).toBe(true);
   });
 });

@@ -10,12 +10,20 @@ import {
   settleDayEnd,
   toggleStaffShift,
 } from './game/economy';
+import {
+  convertIngredientToEnergy,
+  mergeBoardTiles,
+  shipMasterTile,
+  spawnMergeTile,
+} from './game/mergeLab';
 import { sound } from './game/sound';
 import {
   DifficultyId,
   GameState,
   IngredientId,
   Inventory,
+  MergeChainId,
+  SecretRecipeDef,
   StaffRoleId,
   UpgradesState,
 } from './game/types';
@@ -131,6 +139,25 @@ export const App: React.FC = () => {
     setGame((prev) => (prev ? toggleStaffShift(prev, roleId) : prev));
   };
 
+  const handleSpawnMergeTile = (chain: MergeChainId) => {
+    setGame((prev) => (prev ? spawnMergeTile(prev, chain) : prev));
+  };
+
+  const handleMergeTiles = (fromIdx: number, toIdx: number): SecretRecipeDef | null => {
+    if (!game) return null;
+    const { nextState, newlyDiscovered } = mergeBoardTiles(game, fromIdx, toIdx);
+    setGame(nextState);
+    return newlyDiscovered;
+  };
+
+  const handleShipMaster = (slotIdx: number) => {
+    setGame((prev) => (prev ? shipMasterTile(prev, slotIdx) : prev));
+  };
+
+  const handleConvertIngredient = (id: Extract<IngredientId, 'beans' | 'flour'>) => {
+    setGame((prev) => (prev ? convertIngredientToEnergy(prev, id) : prev));
+  };
+
   const handleStartNextDay = () => {
     setGame((prev) =>
       prev
@@ -183,6 +210,10 @@ export const App: React.FC = () => {
           onBuyUpgrade={handleBuyUpgrade}
           onHireOrUpgradeStaff={handleHireOrUpgradeStaff}
           onToggleStaffShift={handleToggleStaffShift}
+          onSpawnMergeTile={handleSpawnMergeTile}
+          onMergeTiles={handleMergeTiles}
+          onShipMaster={handleShipMaster}
+          onConvertIngredient={handleConvertIngredient}
           onStartNextDay={handleStartNextDay}
         />
       )}
